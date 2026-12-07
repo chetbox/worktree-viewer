@@ -61,8 +61,10 @@ ipcMain.handle('scan', async () => {
     if (!wts.length) continue;
     wts.forEach((w, i) => w.main = i === 0);
     for (const w of wts) w.claude = ext.filter(s => s.cwd === w.path || s.cwd.startsWith(w.path + '/')).map(s => s.pid);
-    const prs = prsFor(repo).map(pr => ({ ...pr, wt: wts.find(w => w.branch === pr.headRefName)?.path }));
-    groups.push({ repo, worktrees: wts, prs });
+    const gh = ghFor(repo), wtFor = br => wts.find(w => w.branch === br)?.path;
+    const prs = gh.prs.map(pr => ({ ...pr, wt: wtFor(pr.headRefName) }));
+    const issues = gh.issues.map(i => ({ ...i, wt: wtFor(i.branch) }));
+    groups.push({ repo, worktrees: wts, prs, issues });
   }
   groups.sort((a, b) => b.worktrees.some(w => w.claude.length) - a.worktrees.some(w => w.claude.length));
   // Claude sessions not matched to any listed worktree
@@ -70,11 +72,16 @@ ipcMain.handle('scan', async () => {
   return { roots: ROOTS, home: os.homedir(), groups, orphans: ext.filter(s => !matched.has(s.pid)), port: PORT };
 });
 
-// ---- Open GitHub PRs (cached; refreshed in the background, at most once a minute per repo) ----
-const prCache = new Map();
-function prsFor(repo) {
-  let c = prCache.get(repo);
-  if (!c) prCache.set(repo, c = { t: 0, prs: [] });
+// ---- Open GitHub PRs and issues assigned to me (cached; refreshed in the background, at most once a minute per repo) ----
+const ghCache = new Map();
+// Branch name for an issue: its title in kebab case. The app finds an issue's worktree by this name.
+const issueBranch = title => {
+  const s = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return (s.length > 50 ? s.slice(0, 51).replace(/-[^-]*$/, '') : s) || 'issue'; // cut at a word boundary
+};
+function ghFor(repo) {
+  let c = ghCache.get(repo);
+  if (!c) ghCache.set(repo, c = { t: 0, prs: [], issues: [] });
   if (!c.busy && Date.now() - c.t > 60000) {
     c.busy = true;
     (async () => {
@@ -82,11 +89,13 @@ function prsFor(repo) {
       if (remote.includes('github.com')) {
         const out = await run('gh', ['pr', 'list', '--limit', '50', '--json', 'number,title,headRefName,isDraft,author'], { cwd: repo });
         try { c.prs = JSON.parse(out).map(p => ({ ...p, author: p.author?.login })); } catch {}
+        const iss = await run('gh', ['issue', 'list', '--assignee', '@me', '--state', 'open', '--limit', '50', '--json', 'number,title'], { cwd: repo });
+        try { c.issues = JSON.parse(iss).map(i => ({ ...i, branch: issueBranch(i.title) })); } catch {}
       }
       c.t = Date.now(); c.busy = false;
     })();
   }
-  return c.prs;
+  return c;
 }
 
 // ---- Worktree add/remove ----
@@ -114,6 +123,23 @@ ipcMain.handle('wt:pr', async (_, repo, number, branch) => {
     (e, out, err) => res({ ok: !e, err: err || (e && e.message) })));
   if (!c.ok) { await git(['-C', repo, 'worktree', 'remove', '--force', dir]); return c; }
   return { ok: true, path: dir };
+});
+
+// Make a branch for an issue on GitHub (linked to the issue), then check it out as a new worktree.
+ipcMain.handle('wt:issue', async (_, repo, number, branch) => {
+  const base = path.join(path.dirname(repo), path.basename(repo) + '-worktrees');
+  let dir = path.join(base, branch);
+  if (fs.existsSync(dir)) dir += '-issue' + number;
+  // If the branch is already here, use it.
+  if ((await git(['-C', repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/' + branch])).ok)
+    return finish(await git(['-C', repo, 'worktree', 'add', dir, branch]));
+  const d = await new Promise(res => execFile('gh', ['issue', 'develop', String(number), '--name', branch], { cwd: repo },
+    (e, out, err) => res({ ok: !e, err: err || (e && e.message) })));
+  if (!d.ok) return d;
+  const f = await git(['-C', repo, 'fetch', 'origin', branch]);
+  if (!f.ok) return f;
+  return finish(await git(['-C', repo, 'worktree', 'add', '--track', '-b', branch, dir, 'origin/' + branch]));
+  function finish(r) { return r.ok ? { ok: true, path: dir } : r; }
 });
 
 ipcMain.handle('wt:remove', async (_, repo, wtPath, extPids, force) => {

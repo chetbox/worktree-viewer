@@ -17,7 +17,9 @@ h3{font-size:11px;text-transform:uppercase;color:#888;margin:12px 4px 4px}
 .pr:hover{background:#2a2d2e}.pr.out{opacity:.45}.pr.out:hover{opacity:.8}
 .pr .n{color:#3fb950;margin-right:6px}.pr.draft .n{color:#888}.pr .a{color:#888;font-size:10px;margin-left:4px}
 .pr.wt-on::before{content:'';position:absolute;left:3px;top:5px;bottom:5px;width:3px;border-radius:2px;background:#3fb950}
-.sub{font-size:10px;color:#666;margin:6px 4px 2px 12px;text-transform:uppercase}
+.sub{font-size:10px;color:#666;margin:6px 4px 2px 12px;text-transform:uppercase;cursor:pointer;user-select:none}.sub:hover{color:#aaa}
+.sub::before{content:'▾ ';display:inline-block;width:10px}.sub.shut::before{content:'▸ '}
+.pr.iss .n{color:#a371f7}
 .c{display:inline-block;background:#d97757;color:#fff;border-radius:8px;padding:0 6px;font-size:10px;margin-left:6px}
 .acts{position:absolute;right:6px;top:4px;display:none;gap:3px}.wt:hover .acts{display:flex}.acts button{padding:1px 5px;font-size:11px}
 h3 .h{float:right;font-size:10px;padding:1px 6px;text-transform:none;display:none}h3:hover .h{display:inline}
@@ -58,6 +60,8 @@ if (pref('sideWidth')) setWidth(+pref('sideWidth'), false);
 setCollapsed(!!pref('sideCollapsed'));
 
 const views = {}; let selected = null, port, last = null;
+// Collapsed sub-sections ("Pull requests", "Issues", "Worktrees"), as "<repo>\n<kind>" keys. Remembered.
+const shut = new Set(JSON.parse(pref('shutSubs') || '[]'));
 let order = [], dragP = null; // order: open worktree paths, in the order the user dragged them into
 
 async function refresh() {
@@ -85,13 +89,23 @@ function render() {
   if (active.length) h += `<h3>Open</h3>` + active.map(([g, w]) => wtRow(g, w, true)).join('');
   for (const g of last.groups) {
     const prs = (g.prs || []).filter(pr => m(g.repo, pr.number, pr.title, pr.headRefName, pr.author));
+    const issues = (g.issues || []).filter(i => m(g.repo, i.number, i.title, i.branch));
     const idle = g.worktrees.filter(w => !views[w.path] && m(g.repo, w.branch, w.path));
-    if (!prs.length && !idle.length) continue;
+    if (!prs.length && !issues.length && !idle.length) continue;
+    // A sub-section heading toggles its rows. While you filter, all matching rows show.
+    const sub = (kind, label, n) => {
+      const closed = !terms.length && shut.has(g.repo + '\n' + kind);
+      h += `<div class="sub ${closed?'shut':''}" data-sub="${esc(g.repo + '\n' + kind)}">${label} (${n})</div>`;
+      return !closed;
+    };
     h += `<h3>${esc(g.repo.split('/').pop())}<button class="h" data-addwt="${esc(g.repo)}" title="Add worktree">+ worktree</button></h3>`;
-    if (prs.length) h += `<div class="sub">Pull requests</div>` + prs.map(pr =>
+    if (prs.length && sub('prs', 'Pull requests', prs.length)) h += prs.map(pr =>
       `<div class="pr ${pr.wt?'':'out'} ${pr.isDraft?'draft':''} ${pr.wt&&views[pr.wt]?'wt-on':''}" data-repo="${esc(g.repo)}" data-n="${pr.number}" data-br="${esc(pr.headRefName)}" data-wt="${esc(pr.wt||'')}"
         title="${esc(pr.headRefName)}${pr.wt?' — '+esc(tilde(pr.wt)):' — not checked out (click to create worktree)'}"><span class="n">#${pr.number}</span>${esc(pr.title)}<span class="a">${esc(pr.author||'')}</span></div>`).join('');
-    if (idle.length) h += (prs.length ? `<div class="sub">Worktrees</div>` : '') + idle.map(w => wtRow(g, w, false)).join('');
+    if (issues.length && sub('issues', 'Issues', issues.length)) h += issues.map(i =>
+      `<div class="pr iss ${i.wt?'':'out'} ${i.wt&&views[i.wt]?'wt-on':''}" data-repo="${esc(g.repo)}" data-issue="${i.number}" data-br="${esc(i.branch)}" data-wt="${esc(i.wt||'')}"
+        title="${esc(i.branch)}${i.wt?' — '+esc(tilde(i.wt)):' — no branch yet (click to create branch and worktree)'}"><span class="n">#${i.number}</span>${esc(i.title)}</div>`).join('');
+    if (idle.length && sub('wts', 'Worktrees', idle.length)) h += idle.map(w => wtRow(g, w, false)).join('');
   }
   if (last.orphans.length) h += `<h3>Other Claude sessions</h3>` + last.orphans.map(o => `<div class="p" style="padding:4px 8px">${o.pid}: ${esc(tilde(o.cwd))}</div>`).join('');
   list.innerHTML = h;
@@ -101,6 +115,8 @@ list.onclick = e => {
   if (t.dataset.addwt) { e.stopPropagation(); return addWorktree(t.dataset.addwt, t); }
   if (t.dataset.rm) { e.stopPropagation(); return removeWorktree(t.dataset.repo, t.dataset.rm, t.dataset.ext); }
   if (t.dataset.close) { e.stopPropagation(); return closeView(t.dataset.close); }
+  const s = t.closest('.sub');
+  if (s) { const k = s.dataset.sub; shut.has(k) ? shut.delete(k) : shut.add(k); pref('shutSubs', JSON.stringify([...shut])); return render(); }
   const pr = t.closest('.pr'); if (pr) return pr.dataset.wt ? open(pr.dataset.wt) : checkoutPr(pr);
   const w = t.closest('.wt'); if (w) open(w.dataset.p);
 };
@@ -134,7 +150,8 @@ async function addWorktree(repo, btn) {
 }
 async function checkoutPr(el) {
   if (el.dataset.busy) return; el.dataset.busy = 1; el.style.opacity = 1; el.insertAdjacentHTML('beforeend', ' <i>checking out…</i>');
-  const r = await wt.pr(el.dataset.repo, +el.dataset.n, el.dataset.br);
+  const r = el.dataset.issue ? await wt.issue(el.dataset.repo, +el.dataset.issue, el.dataset.br)
+    : await wt.pr(el.dataset.repo, +el.dataset.n, el.dataset.br);
   if (!r.ok) { alert('Checkout failed:\n' + r.err); return refresh(); }
   await refresh(); open(r.path);
 }
