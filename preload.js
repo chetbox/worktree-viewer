@@ -6,5 +6,6 @@ contextBridge.exposeInMainWorld('api', {
 contextBridge.exposeInMainWorld('wt', {
   add: repo => ipcRenderer.invoke('wt:add', repo),
   pr: (repo, n, branch) => ipcRenderer.invoke('wt:pr', repo, n, branch),
+  issue: (repo, n, branch) => ipcRenderer.invoke('wt:issue', repo, n, branch),
   remove: (repo, p, pids, force) => ipcRenderer.invoke('wt:remove', repo, p, pids, force),
 });

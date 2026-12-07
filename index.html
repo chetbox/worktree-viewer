@@ -12,13 +12,17 @@ h3{font-size:11px;text-transform:uppercase;color:#888;margin:12px 4px 4px}
 .wt.idle{padding:2px 8px 2px 12px;opacity:.55}.wt.idle:hover{opacity:1}
 .wt.idle .b{font-weight:400;font-size:12px}.wt.idle .p{font-size:10px}
 .b{font-weight:600;padding-right:40px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.p{color:#888;font-size:11px;word-break:break-all}
-.repo{color:#888;font-weight:400;font-size:11px;margin-left:6px}
+.rt{display:inline-block;font-size:10px;font-weight:600;padding:0 5px;border-radius:3px;margin-right:6px;vertical-align:1px;color:oklch(.88 .09 var(--h));background:oklch(.38 .08 var(--h))}
+h3.rc{color:oklch(.78 .12 var(--h));cursor:grab}
+.wt:not(.idle) .b{white-space:normal;overflow-wrap:anywhere}
 .pr{padding:3px 8px 3px 12px;border-radius:4px;cursor:pointer;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:relative}
 .pr:hover{background:#2a2d2e}.pr.out{opacity:.45}.pr.out:hover{opacity:.8}
 .pr .n{color:#3fb950;margin-right:6px}.pr.draft .n{color:#888}.pr .a{color:#888;font-size:10px;margin-left:4px}
 .pr.wt-on::before{content:'';position:absolute;left:3px;top:5px;bottom:5px;width:3px;border-radius:2px;background:#3fb950}
-.sub{font-size:10px;color:#666;margin:6px 4px 2px 12px;text-transform:uppercase}
-.c{display:inline-block;background:#d97757;color:#fff;border-radius:8px;padding:0 6px;font-size:10px;margin-left:6px}
+.sub{font-size:10px;color:#666;margin:6px 4px 2px 12px;text-transform:uppercase;cursor:pointer;user-select:none}.sub:hover{color:#aaa}
+.sub::before{content:'▾ ';display:inline-block;width:10px}.sub.shut::before{content:'▸ '}
+.pr.iss .n{color:#a371f7}.me{background:#a371f7;color:#fff;border-radius:8px;padding:0 5px;font-size:10px;margin-right:6px}
+.nm{display:block;width:100%;box-sizing:border-box;margin:3px 0 1px;padding:3px 6px;background:#2a2a2a;color:#ddd;border:1px solid #0e639c;border-radius:4px;outline:none;font:12px ui-monospace,monospace}
 .acts{position:absolute;right:6px;top:4px;display:none;gap:3px}.wt:hover .acts{display:flex}.acts button{padding:1px 5px;font-size:11px}
 h3 .h{float:right;font-size:10px;padding:1px 6px;text-transform:none;display:none}h3:hover .h{display:inline}
 #q{width:100%;box-sizing:border-box;margin-top:8px;padding:5px 8px;background:#2a2a2a;color:#ddd;border:1px solid #444;border-radius:4px;outline:none}#q:focus{border-color:#0e639c}
@@ -27,6 +31,7 @@ button:hover{background:#444}
 #drag{width:5px;margin-left:-3px;flex:none;cursor:col-resize;z-index:1}#drag:hover,body.dragging #drag{background:#0e639c}
 body.dragging{cursor:col-resize;user-select:none}body.dragging webview{pointer-events:none}
 #hide{float:right}
+.moving{opacity:.4}.wt.before,.grp.before{box-shadow:inset 0 2px #0e639c}.wt.after,.grp.after{box-shadow:inset 0 -2px #0e639c}
 body.collapsed #side{display:none}
 body.collapsed #drag{width:14px;margin:0;cursor:pointer;background:#252526;border-right:1px solid #333;display:flex;align-items:center;justify-content:center}
 body.collapsed #drag::after{content:'›';color:#888}body.collapsed #drag:hover::after{color:#fff}
@@ -57,6 +62,17 @@ if (pref('sideWidth')) setWidth(+pref('sideWidth'), false);
 setCollapsed(!!pref('sideCollapsed'));
 
 const views = {}; let selected = null, port, last = null;
+// Expanded sub-sections ("Pull requests", "Issues", "Worktrees"), as "<repo>\n<kind>" keys. All start collapsed. Remembered.
+const opened = new Set(JSON.parse(pref('openSubs') || '[]'));
+// Branch names given to issues, as "<repo>#<number>" keys, so the app can find an issue's worktree. Remembered.
+const issueBr = JSON.parse(pref('issueBranches') || '{}');
+let order = [], dragging = null, naming = false; // order: open worktree paths, in the order the user dragged them into
+// Repo paths, in the order the user dragged the repo sections into. Repos not in it go last. Remembered.
+let repoOrder = JSON.parse(pref('repoOrder') || '[]');
+const sortedGroups = () => {
+  const ix = r => { const i = repoOrder.indexOf(r); return i < 0 ? 1e9 : i; };
+  return [...last.groups].sort((a, b) => ix(a.repo) - ix(b.repo));
+};
 
 async function refresh() {
   const d = await api.scan(); port = d.port; last = d;
@@ -64,31 +80,54 @@ async function refresh() {
   render();
 }
 const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+// A colour for each repo, used for its tag and its heading. The CSS uses OKLCH with one lightness and one
+// chroma, so all colours look equally bright. Repo n gets hue n × 137.5° (the golden angle): each new hue
+// falls in the largest gap between the earlier ones. The app remembers each repo's number.
+const repoNum = JSON.parse(pref('repoColours') || '{}');
+const hue = repo => {
+  if (!(repo in repoNum)) { repoNum[repo] = Object.keys(repoNum).length; pref('repoColours', JSON.stringify(repoNum)); }
+  return ((repoNum[repo] * 137.508 + 25) % 360).toFixed(1);
+};
 const tilde = p => last.home && (p === last.home || p.startsWith(last.home + '/')) ? '~' + p.slice(last.home.length) : p;
 function wtRow(g, w, active) {
   const n = w.claude.length;
-  return `<div class="wt ${active?'':'idle'} ${n?'cl':''} ${w.path===selected?'sel':''}" data-p="${esc(w.path)}" title="${n?`Claude running (PIDs ${w.claude.join(', ')})`:''}">
+  return `<div ${active?'draggable="true"':''} class="wt ${active?'':'idle'} ${n?'cl':''} ${w.path===selected?'sel':''}" data-p="${esc(w.path)}" title="${n?`Claude running (PIDs ${w.claude.join(', ')})`:''}">
     <div class="acts">${active ? `<button data-close="${esc(w.path)}" title="Close VS Code session">✕</button>` : ''}
     ${w.main ? '' : `<button data-rm="${esc(w.path)}" data-repo="${esc(g.repo)}" data-ext="${w.claude.join(',')}" title="Remove worktree">🗑</button>`}</div>
-    <div class="b">${esc(w.branch||'?')}${active?`<span class="repo">${esc(g.repo.split('/').pop())}</span>`:''}${n>1?`<span class="c">×${n}</span>`:''}</div>
+    <div class="b">${active?`<span class="rt" style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}</span>`:''}${esc(w.branch||'?')}</div>
     <div class="p">${esc(tilde(w.path))}</div></div>`;
 }
 function render() {
-  if (!last) return;
+  if (!last || dragging || naming) return; // a re-render would remove the dragged row or the branch-name box
   const terms = q.value.toLowerCase().split(/\s+/).filter(Boolean);
   const m = (...xs) => { const hay = xs.join(' ').toLowerCase(); return terms.every(t => hay.includes(t)); };
   let h = '';
   const active = last.groups.flatMap(g => g.worktrees.filter(w => views[w.path] && m(g.repo, w.branch, w.path)).map(w => [g, w]));
+  active.sort((a, b) => order.indexOf(a[1].path) - order.indexOf(b[1].path));
   if (active.length) h += `<h3>Open</h3>` + active.map(([g, w]) => wtRow(g, w, true)).join('');
-  for (const g of last.groups) {
+  for (const g of sortedGroups()) {
     const prs = (g.prs || []).filter(pr => m(g.repo, pr.number, pr.title, pr.headRefName, pr.author));
+    const issues = (g.issues || []).filter(i => m(g.repo, i.number, i.title, i.branch)).map(i => {
+      const br = issueBr[g.repo + '#' + i.number] || i.branch;
+      return { ...i, br, wt: g.worktrees.find(w => w.branch === br)?.path };
+    });
     const idle = g.worktrees.filter(w => !views[w.path] && m(g.repo, w.branch, w.path));
-    if (!prs.length && !idle.length) continue;
-    h += `<h3>${esc(g.repo.split('/').pop())}<button class="h" data-addwt="${esc(g.repo)}" title="Add worktree">+ worktree</button></h3>`;
-    if (prs.length) h += `<div class="sub">Pull requests</div>` + prs.map(pr =>
+    if (!prs.length && !issues.length && !idle.length) continue;
+    // A sub-section heading toggles its rows. While you filter, all matching rows show.
+    const sub = (kind, label, n) => {
+      const closed = !terms.length && !opened.has(g.repo + '\n' + kind);
+      h += `<div class="sub ${closed?'shut':''}" data-sub="${esc(g.repo + '\n' + kind)}">${label} (${n})</div>`;
+      return !closed;
+    };
+    h += `<div class="grp" data-repo="${esc(g.repo)}"><h3 class="rc" draggable="true" title="Drag to reorder repos" style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}<button class="h" data-addwt="${esc(g.repo)}" title="Add worktree">+ worktree</button></h3>`;
+    if (prs.length && sub('prs', 'Pull requests', prs.length)) h += prs.map(pr =>
       `<div class="pr ${pr.wt?'':'out'} ${pr.isDraft?'draft':''} ${pr.wt&&views[pr.wt]?'wt-on':''}" data-repo="${esc(g.repo)}" data-n="${pr.number}" data-br="${esc(pr.headRefName)}" data-wt="${esc(pr.wt||'')}"
         title="${esc(pr.headRefName)}${pr.wt?' — '+esc(tilde(pr.wt)):' — not checked out (click to create worktree)'}"><span class="n">#${pr.number}</span>${esc(pr.title)}<span class="a">${esc(pr.author||'')}</span></div>`).join('');
-    if (idle.length) h += (prs.length ? `<div class="sub">Worktrees</div>` : '') + idle.map(w => wtRow(g, w, false)).join('');
+    if (issues.length && sub('issues', 'Issues', issues.length)) h += issues.map(i =>
+      `<div class="pr iss ${i.wt?'':'out'} ${i.mine?'mine':''} ${i.wt&&views[i.wt]?'wt-on':''}" data-repo="${esc(g.repo)}" data-issue="${i.number}" data-br="${esc(i.br)}" data-wt="${esc(i.wt||'')}"
+        title="${esc(i.title)}${i.wt?' — '+esc(tilde(i.wt)):' — click to name a branch and create a worktree'}"><span class="n">#${i.number}</span>${i.mine?'<span class="me">you</span>':''}${esc(i.title)}</div>`).join('');
+    if (idle.length && sub('wts', 'Worktrees', idle.length)) h += idle.map(w => wtRow(g, w, false)).join('');
+    h += '</div>';
   }
   if (last.orphans.length) h += `<h3>Other Claude sessions</h3>` + last.orphans.map(o => `<div class="p" style="padding:4px 8px">${o.pid}: ${esc(tilde(o.cwd))}</div>`).join('');
   list.innerHTML = h;
@@ -98,15 +137,65 @@ list.onclick = e => {
   if (t.dataset.addwt) { e.stopPropagation(); return addWorktree(t.dataset.addwt, t); }
   if (t.dataset.rm) { e.stopPropagation(); return removeWorktree(t.dataset.repo, t.dataset.rm, t.dataset.ext); }
   if (t.dataset.close) { e.stopPropagation(); return closeView(t.dataset.close); }
-  const pr = t.closest('.pr'); if (pr) return pr.dataset.wt ? open(pr.dataset.wt) : checkoutPr(pr);
+  const s = t.closest('.sub');
+  if (s) { const k = s.dataset.sub; opened.has(k) ? opened.delete(k) : opened.add(k); pref('openSubs', JSON.stringify([...opened])); return render(); }
+  const pr = t.closest('.pr'); if (pr) return pr.dataset.wt ? open(pr.dataset.wt) : pr.dataset.issue ? nameBranch(pr) : checkoutPr(pr);
   const w = t.closest('.wt'); if (w) open(w.dataset.p);
 };
+// Drag a row in the Open section, or a repo heading, to reorder them.
+const DRAG = { wt: { target: '.wt[draggable]', key: el => el.dataset.p },
+               repo: { target: '.grp', key: el => el.dataset.repo } };
+const dropTarget = e => {
+  const el = dragging && e.target.closest(DRAG[dragging.kind].target);
+  if (!el || DRAG[dragging.kind].key(el) === dragging.key) return null;
+  const r = el.getBoundingClientRect(); return { el, after: e.clientY > r.top + r.height / 2 };
+};
+list.ondragstart = e => {
+  const h = e.target.closest('[draggable]'); if (!h) return;
+  const kind = h.matches('h3') ? 'repo' : 'wt', el = h.closest(DRAG[kind].target);
+  dragging = { kind, key: DRAG[kind].key(el) }; e.dataTransfer.effectAllowed = 'move'; el.classList.add('moving');
+};
+list.ondragover = e => {
+  if (!dragging) return;
+  list.querySelectorAll('.before,.after').forEach(x => x.classList.remove('before', 'after'));
+  const d = dropTarget(e); if (!d) return;
+  e.preventDefault(); d.el.classList.add(d.after ? 'after' : 'before');
+};
+list.ondrop = e => {
+  const d = dropTarget(e); if (!d) return;
+  e.preventDefault();
+  const move = (keys, key, to) => { keys = keys.filter(x => x !== key); keys.splice(keys.indexOf(to) + (d.after ? 1 : 0), 0, key); return keys; };
+  if (dragging.kind === 'wt') order = move(order, dragging.key, d.el.dataset.p);
+  else { repoOrder = move(sortedGroups().map(g => g.repo), dragging.key, d.el.dataset.repo); pref('repoOrder', JSON.stringify(repoOrder)); }
+};
+list.ondragend = () => { dragging = null; render(); };
 
 async function addWorktree(repo, btn) {
   btn.disabled = true; btn.textContent = 'adding…';
   const r = await wt.add(repo);
   if (!r.ok) { alert('git worktree add failed:\n' + r.err); return refresh(); }
   await refresh(); open(r.path);
+}
+// Show a box to name the issue's branch. Enter creates the branch and worktree; Escape or clicking away cancels.
+function nameBranch(el) {
+  if (naming) return; naming = true;
+  const { repo, issue } = el.dataset;
+  el.insertAdjacentHTML('beforeend', `<input class="nm" value="${esc(el.dataset.br)}" spellcheck="false" title="Branch name (Enter to create, Esc to cancel)">`);
+  const inp = el.querySelector('.nm'); inp.focus(); inp.select();
+  const cancel = () => { if (naming && !inp.disabled) { naming = false; render(); } };
+  inp.onclick = e => e.stopPropagation();
+  inp.onblur = cancel;
+  inp.onkeydown = async e => {
+    if (e.key === 'Escape') return cancel();
+    const br = inp.value.trim();
+    if (e.key !== 'Enter' || !br) return;
+    inp.disabled = true; el.insertAdjacentHTML('beforeend', '<i>creating branch and worktree…</i>');
+    const r = await wt.issue(repo, +issue, br);
+    naming = false;
+    if (!r.ok) { alert('Could not create the branch and worktree:\n' + r.err); return refresh(); }
+    issueBr[repo + '#' + issue] = br; pref('issueBranches', JSON.stringify(issueBr));
+    await refresh(); open(r.path);
+  };
 }
 async function checkoutPr(el) {
   if (el.dataset.busy) return; el.dataset.busy = 1; el.style.opacity = 1; el.insertAdjacentHTML('beforeend', ' <i>checking out…</i>');
@@ -115,7 +204,7 @@ async function checkoutPr(el) {
   await refresh(); open(r.path);
 }
 function closeView(p) {
-  views[p]?.remove(); delete views[p];
+  views[p]?.remove(); delete views[p]; order = order.filter(x => x !== p);
   if (selected === p) { selected = null; empty.style.display = ''; }
   render();
 }
@@ -132,6 +221,7 @@ async function removeWorktree(repo, p, ext) {
 // VS Code web keeps user settings in the browser's IndexedDB; force a few defaults there.
 const FORCED = { 'workbench.colorTheme': 'Default Dark Modern', 'chat.disableAIFeatures': true,
   'security.workspace.trust.enabled': false,
+  'workbench.secondarySideBar.defaultVisibility': 'hidden', // its Claude Code view starts a claude process when it shows
   'claudeCode.claudeProcessWrapper': window.appDir + '/claude-wrapper.sh' }; // user chose: Claude Code extension won't run in Restricted Mode
 function seedSettings(v) {
   v.executeJavaScript(`new Promise(res => {
@@ -161,7 +251,7 @@ function open(p) {
     v.src = `http://127.0.0.1:${port}/?folder=${encodeURIComponent(p)}`;
     v.partition = 'persist:vscode-dark';
     v.addEventListener('dom-ready', () => seedSettings(v));
-    main.appendChild(v); views[p] = v;
+    main.appendChild(v); views[p] = v; order.push(p);
   }
   for (const k in views) views[k].classList.toggle('on', k === p);
   render();
