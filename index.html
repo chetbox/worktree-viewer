@@ -12,7 +12,9 @@ h3{font-size:11px;text-transform:uppercase;color:#888;margin:12px 4px 4px}
 .wt.idle{padding:2px 8px 2px 12px;opacity:.55}.wt.idle:hover{opacity:1}
 .wt.idle .b{font-weight:400;font-size:12px}.wt.idle .p{font-size:10px}
 .b{font-weight:600;padding-right:40px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.p{color:#888;font-size:11px;word-break:break-all}
-.repo{color:#888;font-weight:400;font-size:11px;margin-left:6px}
+.rt{display:inline-block;font-size:10px;font-weight:600;padding:0 5px;border-radius:3px;margin-right:6px;vertical-align:1px;color:hsl(var(--h) 70% 78%);background:hsl(var(--h) 35% 24%)}
+h3.rc{color:hsl(var(--h) 45% 65%)}
+.wt:not(.idle) .b{white-space:normal;overflow-wrap:anywhere}
 .pr{padding:3px 8px 3px 12px;border-radius:4px;cursor:pointer;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:relative}
 .pr:hover{background:#2a2d2e}.pr.out{opacity:.45}.pr.out:hover{opacity:.8}
 .pr .n{color:#3fb950;margin-right:6px}.pr.draft .n{color:#888}.pr .a{color:#888;font-size:10px;margin-left:4px}
@@ -73,13 +75,16 @@ async function refresh() {
   render();
 }
 const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+// A colour for each repo, made from its name, so a repo has the same colour everywhere.
+const HUES = [210, 280, 30, 160, 330, 55, 190, 0];
+const hue = repo => HUES[[...repo].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % HUES.length];
 const tilde = p => last.home && (p === last.home || p.startsWith(last.home + '/')) ? '~' + p.slice(last.home.length) : p;
 function wtRow(g, w, active) {
   const n = w.claude.length;
   return `<div ${active?'draggable="true"':''} class="wt ${active?'':'idle'} ${n?'cl':''} ${w.path===selected?'sel':''}" data-p="${esc(w.path)}" title="${n?`Claude running (PIDs ${w.claude.join(', ')})`:''}">
     <div class="acts">${active ? `<button data-close="${esc(w.path)}" title="Close VS Code session">✕</button>` : ''}
     ${w.main ? '' : `<button data-rm="${esc(w.path)}" data-repo="${esc(g.repo)}" data-ext="${w.claude.join(',')}" title="Remove worktree">🗑</button>`}</div>
-    <div class="b">${esc(w.branch||'?')}${active?`<span class="repo">${esc(g.repo.split('/').pop())}</span>`:''}${n>1?`<span class="c">×${n}</span>`:''}</div>
+    <div class="b">${active?`<span class="rt" style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}</span>`:''}${esc(w.branch||'?')}${n>1?`<span class="c">×${n}</span>`:''}</div>
     <div class="p">${esc(tilde(w.path))}</div></div>`;
 }
 function render() {
@@ -104,7 +109,7 @@ function render() {
       h += `<div class="sub ${closed?'shut':''}" data-sub="${esc(g.repo + '\n' + kind)}">${label} (${n})</div>`;
       return !closed;
     };
-    h += `<h3>${esc(g.repo.split('/').pop())}<button class="h" data-addwt="${esc(g.repo)}" title="Add worktree">+ worktree</button></h3>`;
+    h += `<h3 class="rc" style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}<button class="h" data-addwt="${esc(g.repo)}" title="Add worktree">+ worktree</button></h3>`;
     if (prs.length && sub('prs', 'Pull requests', prs.length)) h += prs.map(pr =>
       `<div class="pr ${pr.wt?'':'out'} ${pr.isDraft?'draft':''} ${pr.wt&&views[pr.wt]?'wt-on':''}" data-repo="${esc(g.repo)}" data-n="${pr.number}" data-br="${esc(pr.headRefName)}" data-wt="${esc(pr.wt||'')}"
         title="${esc(pr.headRefName)}${pr.wt?' — '+esc(tilde(pr.wt)):' — not checked out (click to create worktree)'}"><span class="n">#${pr.number}</span>${esc(pr.title)}<span class="a">${esc(pr.author||'')}</span></div>`).join('');
