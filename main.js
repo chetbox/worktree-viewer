@@ -63,8 +63,7 @@ ipcMain.handle('scan', async () => {
     for (const w of wts) w.claude = ext.filter(s => s.cwd === w.path || s.cwd.startsWith(w.path + '/')).map(s => s.pid);
     const gh = ghFor(repo), wtFor = br => wts.find(w => w.branch === br)?.path;
     const prs = gh.prs.map(pr => ({ ...pr, wt: wtFor(pr.headRefName) }));
-    const issues = gh.issues.map(i => ({ ...i, wt: wtFor(i.branch) }));
-    groups.push({ repo, worktrees: wts, prs, issues });
+    groups.push({ repo, worktrees: wts, prs, issues: gh.issues }); // the page finds each issue's worktree
   }
   groups.sort((a, b) => b.worktrees.some(w => w.claude.length) - a.worktrees.some(w => w.claude.length));
   // Claude sessions not matched to any listed worktree
@@ -72,9 +71,10 @@ ipcMain.handle('scan', async () => {
   return { roots: ROOTS, home: os.homedir(), groups, orphans: ext.filter(s => !matched.has(s.pid)), port: PORT };
 });
 
-// ---- Open GitHub PRs and issues assigned to me (cached; refreshed in the background, at most once a minute per repo) ----
+// ---- Open GitHub PRs and issues (cached; refreshed in the background, at most once a minute per repo) ----
 const ghCache = new Map();
-// Branch name for an issue: its title in kebab case. The app finds an issue's worktree by this name.
+let me; // my GitHub login
+// Default branch name for an issue: its title in kebab case.
 const issueBranch = title => {
   const s = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   return (s.length > 50 ? s.slice(0, 51).replace(/-[^-]*$/, '') : s) || 'issue'; // cut at a word boundary
@@ -89,8 +89,13 @@ function ghFor(repo) {
       if (remote.includes('github.com')) {
         const out = await run('gh', ['pr', 'list', '--limit', '50', '--json', 'number,title,headRefName,isDraft,author'], { cwd: repo });
         try { c.prs = JSON.parse(out).map(p => ({ ...p, author: p.author?.login })); } catch {}
-        const iss = await run('gh', ['issue', 'list', '--assignee', '@me', '--state', 'open', '--limit', '50', '--json', 'number,title'], { cwd: repo });
-        try { c.issues = JSON.parse(iss).map(i => ({ ...i, branch: issueBranch(i.title) })); } catch {}
+        // All open issues; the ones assigned to me first.
+        me ??= (await run('gh', ['api', 'user', '--jq', '.login'])).trim();
+        const iss = await run('gh', ['issue', 'list', '--state', 'open', '--limit', '300', '--json', 'number,title,assignees'], { cwd: repo });
+        try {
+          c.issues = JSON.parse(iss).map(i => ({ number: i.number, title: i.title, branch: issueBranch(i.title), mine: i.assignees.some(a => a.login === me) }))
+            .sort((a, b) => b.mine - a.mine);
+        } catch {}
       }
       c.t = Date.now(); c.busy = false;
     })();
@@ -128,7 +133,7 @@ ipcMain.handle('wt:pr', async (_, repo, number, branch) => {
 // Make a branch for an issue on GitHub (linked to the issue), then check it out as a new worktree.
 ipcMain.handle('wt:issue', async (_, repo, number, branch) => {
   const base = path.join(path.dirname(repo), path.basename(repo) + '-worktrees');
-  let dir = path.join(base, branch);
+  let dir = path.join(base, branch.replace(/[^\w.-]+/g, '-'));
   if (fs.existsSync(dir)) dir += '-issue' + number;
   // If the branch is already here, use it.
   if ((await git(['-C', repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/' + branch])).ok)
