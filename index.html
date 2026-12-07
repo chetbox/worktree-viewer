@@ -75,9 +75,14 @@ async function refresh() {
   render();
 }
 const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
-// A colour for each repo, made from its name, so a repo has the same colour everywhere.
-const HUES = [210, 280, 30, 160, 330, 55, 190, 0];
-const hue = repo => HUES[[...repo].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % HUES.length];
+// A colour for each repo, used for its tag and its heading. Each new repo gets the next colour, so up to
+// HUES.length repos all differ. The choices are remembered, so a repo keeps its colour.
+const HUES = [210, 30, 120, 300, 55, 0, 175, 260, 90, 330]; // neighbours are far apart
+const repoHue = JSON.parse(pref('repoHues') || '{}');
+const hue = repo => {
+  if (!(repo in repoHue)) { repoHue[repo] = HUES[Object.keys(repoHue).length % HUES.length]; pref('repoHues', JSON.stringify(repoHue)); }
+  return repoHue[repo];
+};
 const tilde = p => last.home && (p === last.home || p.startsWith(last.home + '/')) ? '~' + p.slice(last.home.length) : p;
 function wtRow(g, w, active) {
   const n = w.claude.length;
