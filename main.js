@@ -186,6 +186,11 @@ async function startServer() {
     '--host', '127.0.0.1', '--server-data-dir', DATA, '--port', String(PORT)], { stdio: 'inherit', env: childEnv() });
 }
 
+// Two copies on the same browser data folder can't both open VS Code's storage, and VS Code then shows nothing.
+// So a second copy only brings the first copy's window to the front.
+if (!app.requestSingleInstanceLock()) app.exit(0);
+app.on('second-instance', () => { const w = BrowserWindow.getAllWindows()[0]; if (w) { if (w.isMinimized()) w.restore(); w.focus(); } });
+
 app.whenReady().then(() => {
   nativeTheme.themeSource = 'dark'; // VS Code web picks its default theme from prefers-color-scheme
   app.dock?.setIcon(path.join(__dirname, 'icon.png')); // icon.png is made from icon.svg
