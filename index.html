@@ -12,8 +12,8 @@ h3{font-size:11px;text-transform:uppercase;color:#888;margin:12px 4px 4px}
 .wt.idle{padding:2px 8px 2px 12px;opacity:.55}.wt.idle:hover{opacity:1}
 .wt.idle .b{font-weight:400;font-size:12px}.wt.idle .p{font-size:10px}
 .b{font-weight:600;padding-right:40px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.p{color:#888;font-size:11px;word-break:break-all}
-.rt{display:inline-block;font-size:10px;font-weight:600;padding:0 5px;border-radius:3px;margin-right:6px;vertical-align:1px;color:hsl(var(--h) 70% 78%);background:hsl(var(--h) 35% 24%)}
-h3.rc{color:hsl(var(--h) 45% 65%)}
+.rt{display:inline-block;font-size:10px;font-weight:600;padding:0 5px;border-radius:3px;margin-right:6px;vertical-align:1px;color:oklch(.88 .09 var(--h));background:oklch(.38 .08 var(--h))}
+h3.rc{color:oklch(.78 .12 var(--h));cursor:grab}
 .wt:not(.idle) .b{white-space:normal;overflow-wrap:anywhere}
 .pr{padding:3px 8px 3px 12px;border-radius:4px;cursor:pointer;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:relative}
 .pr:hover{background:#2a2d2e}.pr.out{opacity:.45}.pr.out:hover{opacity:.8}
@@ -32,7 +32,7 @@ button:hover{background:#444}
 #drag{width:5px;margin-left:-3px;flex:none;cursor:col-resize;z-index:1}#drag:hover,body.dragging #drag{background:#0e639c}
 body.dragging{cursor:col-resize;user-select:none}body.dragging webview{pointer-events:none}
 #hide{float:right}
-.wt.moving{opacity:.4}.wt.before{box-shadow:inset 0 2px #0e639c}.wt.after{box-shadow:inset 0 -2px #0e639c}
+.moving{opacity:.4}.wt.before,.grp.before{box-shadow:inset 0 2px #0e639c}.wt.after,.grp.after{box-shadow:inset 0 -2px #0e639c}
 body.collapsed #side{display:none}
 body.collapsed #drag{width:14px;margin:0;cursor:pointer;background:#252526;border-right:1px solid #333;display:flex;align-items:center;justify-content:center}
 body.collapsed #drag::after{content:'›';color:#888}body.collapsed #drag:hover::after{color:#fff}
@@ -67,7 +67,13 @@ const views = {}; let selected = null, port, last = null;
 const opened = new Set(JSON.parse(pref('openSubs') || '[]'));
 // Branch names given to issues, as "<repo>#<number>" keys, so the app can find an issue's worktree. Remembered.
 const issueBr = JSON.parse(pref('issueBranches') || '{}');
-let order = [], dragP = null, naming = false; // order: open worktree paths, in the order the user dragged them into
+let order = [], dragging = null, naming = false; // order: open worktree paths, in the order the user dragged them into
+// Repo paths, in the order the user dragged the repo sections into. Repos not in it go last. Remembered.
+let repoOrder = JSON.parse(pref('repoOrder') || '[]');
+const sortedGroups = () => {
+  const ix = r => { const i = repoOrder.indexOf(r); return i < 0 ? 1e9 : i; };
+  return [...last.groups].sort((a, b) => ix(a.repo) - ix(b.repo));
+};
 
 async function refresh() {
   const d = await api.scan(); port = d.port; last = d;
@@ -75,13 +81,13 @@ async function refresh() {
   render();
 }
 const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
-// A colour for each repo, used for its tag and its heading. Each new repo gets the next colour, so up to
-// HUES.length repos all differ. The choices are remembered, so a repo keeps its colour.
-const HUES = [210, 30, 120, 300, 55, 0, 175, 260, 90, 330]; // neighbours are far apart
-const repoHue = JSON.parse(pref('repoHues') || '{}');
+// A colour for each repo, used for its tag and its heading. The CSS uses OKLCH with one lightness and one
+// chroma, so all colours look equally bright. Repo n gets hue n × 137.5° (the golden angle): each new hue
+// falls in the largest gap between the earlier ones. The app remembers each repo's number.
+const repoNum = JSON.parse(pref('repoColours') || '{}');
 const hue = repo => {
-  if (!(repo in repoHue)) { repoHue[repo] = HUES[Object.keys(repoHue).length % HUES.length]; pref('repoHues', JSON.stringify(repoHue)); }
-  return repoHue[repo];
+  if (!(repo in repoNum)) { repoNum[repo] = Object.keys(repoNum).length; pref('repoColours', JSON.stringify(repoNum)); }
+  return ((repoNum[repo] * 137.508 + 25) % 360).toFixed(1);
 };
 const tilde = p => last.home && (p === last.home || p.startsWith(last.home + '/')) ? '~' + p.slice(last.home.length) : p;
 function wtRow(g, w, active) {
@@ -93,14 +99,14 @@ function wtRow(g, w, active) {
     <div class="p">${esc(tilde(w.path))}</div></div>`;
 }
 function render() {
-  if (!last || dragP || naming) return; // a re-render would remove the dragged row or the branch-name box
+  if (!last || dragging || naming) return; // a re-render would remove the dragged row or the branch-name box
   const terms = q.value.toLowerCase().split(/\s+/).filter(Boolean);
   const m = (...xs) => { const hay = xs.join(' ').toLowerCase(); return terms.every(t => hay.includes(t)); };
   let h = '';
   const active = last.groups.flatMap(g => g.worktrees.filter(w => views[w.path] && m(g.repo, w.branch, w.path)).map(w => [g, w]));
   active.sort((a, b) => order.indexOf(a[1].path) - order.indexOf(b[1].path));
   if (active.length) h += `<h3>Open</h3>` + active.map(([g, w]) => wtRow(g, w, true)).join('');
-  for (const g of last.groups) {
+  for (const g of sortedGroups()) {
     const prs = (g.prs || []).filter(pr => m(g.repo, pr.number, pr.title, pr.headRefName, pr.author));
     const issues = (g.issues || []).filter(i => m(g.repo, i.number, i.title, i.branch)).map(i => {
       const br = issueBr[g.repo + '#' + i.number] || i.branch;
@@ -114,7 +120,7 @@ function render() {
       h += `<div class="sub ${closed?'shut':''}" data-sub="${esc(g.repo + '\n' + kind)}">${label} (${n})</div>`;
       return !closed;
     };
-    h += `<h3 class="rc" style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}<button class="h" data-addwt="${esc(g.repo)}" title="Add worktree">+ worktree</button></h3>`;
+    h += `<div class="grp" data-repo="${esc(g.repo)}"><h3 class="rc" draggable="true" title="Drag to reorder repos" style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}<button class="h" data-addwt="${esc(g.repo)}" title="Add worktree">+ worktree</button></h3>`;
     if (prs.length && sub('prs', 'Pull requests', prs.length)) h += prs.map(pr =>
       `<div class="pr ${pr.wt?'':'out'} ${pr.isDraft?'draft':''} ${pr.wt&&views[pr.wt]?'wt-on':''}" data-repo="${esc(g.repo)}" data-n="${pr.number}" data-br="${esc(pr.headRefName)}" data-wt="${esc(pr.wt||'')}"
         title="${esc(pr.headRefName)}${pr.wt?' — '+esc(tilde(pr.wt)):' — not checked out (click to create worktree)'}"><span class="n">#${pr.number}</span>${esc(pr.title)}<span class="a">${esc(pr.author||'')}</span></div>`).join('');
@@ -122,6 +128,7 @@ function render() {
       `<div class="pr iss ${i.wt?'':'out'} ${i.mine?'mine':''} ${i.wt&&views[i.wt]?'wt-on':''}" data-repo="${esc(g.repo)}" data-issue="${i.number}" data-br="${esc(i.br)}" data-wt="${esc(i.wt||'')}"
         title="${esc(i.title)}${i.wt?' — '+esc(tilde(i.wt)):' — click to name a branch and create a worktree'}"><span class="n">#${i.number}</span>${i.mine?'<span class="me">you</span>':''}${esc(i.title)}</div>`).join('');
     if (idle.length && sub('wts', 'Worktrees', idle.length)) h += idle.map(w => wtRow(g, w, false)).join('');
+    h += '</div>';
   }
   if (last.orphans.length) h += `<h3>Other Claude sessions</h3>` + last.orphans.map(o => `<div class="p" style="padding:4px 8px">${o.pid}: ${esc(tilde(o.cwd))}</div>`).join('');
   list.innerHTML = h;
@@ -136,27 +143,33 @@ list.onclick = e => {
   const pr = t.closest('.pr'); if (pr) return pr.dataset.wt ? open(pr.dataset.wt) : pr.dataset.issue ? nameBranch(pr) : checkoutPr(pr);
   const w = t.closest('.wt'); if (w) open(w.dataset.p);
 };
-// Drag a row in the Open section to reorder it.
+// Drag a row in the Open section, or a repo heading, to reorder them.
+const DRAG = { wt: { target: '.wt[draggable]', key: el => el.dataset.p },
+               repo: { target: '.grp', key: el => el.dataset.repo } };
 const dropTarget = e => {
-  const w = e.target.closest('.wt[draggable]'); if (!w || w.dataset.p === dragP) return null;
-  const r = w.getBoundingClientRect(); return { w, after: e.clientY > r.top + r.height / 2 };
+  const el = dragging && e.target.closest(DRAG[dragging.kind].target);
+  if (!el || DRAG[dragging.kind].key(el) === dragging.key) return null;
+  const r = el.getBoundingClientRect(); return { el, after: e.clientY > r.top + r.height / 2 };
 };
 list.ondragstart = e => {
-  const w = e.target.closest('.wt[draggable]'); if (!w) return;
-  dragP = w.dataset.p; e.dataTransfer.effectAllowed = 'move'; w.classList.add('moving');
+  const h = e.target.closest('[draggable]'); if (!h) return;
+  const kind = h.matches('h3') ? 'repo' : 'wt', el = h.closest(DRAG[kind].target);
+  dragging = { kind, key: DRAG[kind].key(el) }; e.dataTransfer.effectAllowed = 'move'; el.classList.add('moving');
 };
 list.ondragover = e => {
-  if (!dragP) return;
+  if (!dragging) return;
   list.querySelectorAll('.before,.after').forEach(x => x.classList.remove('before', 'after'));
   const d = dropTarget(e); if (!d) return;
-  e.preventDefault(); d.w.classList.add(d.after ? 'after' : 'before');
+  e.preventDefault(); d.el.classList.add(d.after ? 'after' : 'before');
 };
 list.ondrop = e => {
   const d = dropTarget(e); if (!d) return;
-  e.preventDefault(); order = order.filter(x => x !== dragP);
-  order.splice(order.indexOf(d.w.dataset.p) + (d.after ? 1 : 0), 0, dragP);
+  e.preventDefault();
+  const move = (keys, key, to) => { keys = keys.filter(x => x !== key); keys.splice(keys.indexOf(to) + (d.after ? 1 : 0), 0, key); return keys; };
+  if (dragging.kind === 'wt') order = move(order, dragging.key, d.el.dataset.p);
+  else { repoOrder = move(sortedGroups().map(g => g.repo), dragging.key, d.el.dataset.repo); pref('repoOrder', JSON.stringify(repoOrder)); }
 };
-list.ondragend = () => { dragP = null; render(); };
+list.ondragend = () => { dragging = null; render(); };
 
 async function addWorktree(repo, btn) {
   btn.disabled = true; btn.textContent = 'adding…';
