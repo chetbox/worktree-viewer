@@ -60,8 +60,8 @@ if (pref('sideWidth')) setWidth(+pref('sideWidth'), false);
 setCollapsed(!!pref('sideCollapsed'));
 
 const views = {}; let selected = null, port, last = null;
-// Collapsed sub-sections ("Pull requests", "Issues", "Worktrees"), as "<repo>\n<kind>" keys. Remembered.
-const shut = new Set(JSON.parse(pref('shutSubs') || '[]'));
+// Expanded sub-sections ("Pull requests", "Issues", "Worktrees"), as "<repo>\n<kind>" keys. All start collapsed. Remembered.
+const opened = new Set(JSON.parse(pref('openSubs') || '[]'));
 let order = [], dragP = null; // order: open worktree paths, in the order the user dragged them into
 
 async function refresh() {
@@ -94,7 +94,7 @@ function render() {
     if (!prs.length && !issues.length && !idle.length) continue;
     // A sub-section heading toggles its rows. While you filter, all matching rows show.
     const sub = (kind, label, n) => {
-      const closed = !terms.length && shut.has(g.repo + '\n' + kind);
+      const closed = !terms.length && !opened.has(g.repo + '\n' + kind);
       h += `<div class="sub ${closed?'shut':''}" data-sub="${esc(g.repo + '\n' + kind)}">${label} (${n})</div>`;
       return !closed;
     };
@@ -116,7 +116,7 @@ list.onclick = e => {
   if (t.dataset.rm) { e.stopPropagation(); return removeWorktree(t.dataset.repo, t.dataset.rm, t.dataset.ext); }
   if (t.dataset.close) { e.stopPropagation(); return closeView(t.dataset.close); }
   const s = t.closest('.sub');
-  if (s) { const k = s.dataset.sub; shut.has(k) ? shut.delete(k) : shut.add(k); pref('shutSubs', JSON.stringify([...shut])); return render(); }
+  if (s) { const k = s.dataset.sub; opened.has(k) ? opened.delete(k) : opened.add(k); pref('openSubs', JSON.stringify([...opened])); return render(); }
   const pr = t.closest('.pr'); if (pr) return pr.dataset.wt ? open(pr.dataset.wt) : checkoutPr(pr);
   const w = t.closest('.wt'); if (w) open(w.dataset.p);
 };
