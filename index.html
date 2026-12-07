@@ -19,7 +19,7 @@ h3{font-size:11px;text-transform:uppercase;color:#888;margin:12px 4px 4px}
 .pr.wt-on::before{content:'';position:absolute;left:3px;top:5px;bottom:5px;width:3px;border-radius:2px;background:#3fb950}
 .sub{font-size:10px;color:#666;margin:6px 4px 2px 12px;text-transform:uppercase;cursor:pointer;user-select:none}.sub:hover{color:#aaa}
 .sub::before{content:'▾ ';display:inline-block;width:10px}.sub.shut::before{content:'▸ '}
-.pr.iss .n{color:#a371f7}.pr.iss.mine .a{color:#a371f7}
+.pr.iss .n{color:#a371f7}.me{background:#a371f7;color:#fff;border-radius:8px;padding:0 5px;font-size:10px;margin-right:6px}
 .nm{display:block;width:100%;box-sizing:border-box;margin:3px 0 1px;padding:3px 6px;background:#2a2a2a;color:#ddd;border:1px solid #0e639c;border-radius:4px;outline:none;font:12px ui-monospace,monospace}
 .c{display:inline-block;background:#d97757;color:#fff;border-radius:8px;padding:0 6px;font-size:10px;margin-left:6px}
 .acts{position:absolute;right:6px;top:4px;display:none;gap:3px}.wt:hover .acts{display:flex}.acts button{padding:1px 5px;font-size:11px}
@@ -110,7 +110,7 @@ function render() {
         title="${esc(pr.headRefName)}${pr.wt?' — '+esc(tilde(pr.wt)):' — not checked out (click to create worktree)'}"><span class="n">#${pr.number}</span>${esc(pr.title)}<span class="a">${esc(pr.author||'')}</span></div>`).join('');
     if (issues.length && sub('issues', 'Issues', issues.length)) h += issues.map(i =>
       `<div class="pr iss ${i.wt?'':'out'} ${i.mine?'mine':''} ${i.wt&&views[i.wt]?'wt-on':''}" data-repo="${esc(g.repo)}" data-issue="${i.number}" data-br="${esc(i.br)}" data-wt="${esc(i.wt||'')}"
-        title="${esc(i.title)}${i.wt?' — '+esc(tilde(i.wt)):' — click to name a branch and create a worktree'}"><span class="n">#${i.number}</span>${esc(i.title)}${i.mine?'<span class="a">you</span>':''}</div>`).join('');
+        title="${esc(i.title)}${i.wt?' — '+esc(tilde(i.wt)):' — click to name a branch and create a worktree'}"><span class="n">#${i.number}</span>${i.mine?'<span class="me">you</span>':''}${esc(i.title)}</div>`).join('');
     if (idle.length && sub('wts', 'Worktrees', idle.length)) h += idle.map(w => wtRow(g, w, false)).join('');
   }
   if (last.orphans.length) h += `<h3>Other Claude sessions</h3>` + last.orphans.map(o => `<div class="p" style="padding:4px 8px">${o.pid}: ${esc(tilde(o.cwd))}</div>`).join('');
