@@ -23,7 +23,6 @@ h3.rc{color:oklch(.78 .12 var(--h));cursor:grab}
 .sub::before{content:'▾ ';display:inline-block;width:10px}.sub.shut::before{content:'▸ '}
 .pr.iss .n{color:#a371f7}.me{background:#a371f7;color:#fff;border-radius:8px;padding:0 5px;font-size:10px;margin-right:6px}
 .nm{display:block;width:100%;box-sizing:border-box;margin:3px 0 1px;padding:3px 6px;background:#2a2a2a;color:#ddd;border:1px solid #0e639c;border-radius:4px;outline:none;font:12px ui-monospace,monospace}
-.c{display:inline-block;background:#d97757;color:#fff;border-radius:8px;padding:0 6px;font-size:10px;margin-left:6px}
 .acts{position:absolute;right:6px;top:4px;display:none;gap:3px}.wt:hover .acts{display:flex}.acts button{padding:1px 5px;font-size:11px}
 h3 .h{float:right;font-size:10px;padding:1px 6px;text-transform:none;display:none}h3:hover .h{display:inline}
 #q{width:100%;box-sizing:border-box;margin-top:8px;padding:5px 8px;background:#2a2a2a;color:#ddd;border:1px solid #444;border-radius:4px;outline:none}#q:focus{border-color:#0e639c}
@@ -95,7 +94,7 @@ function wtRow(g, w, active) {
   return `<div ${active?'draggable="true"':''} class="wt ${active?'':'idle'} ${n?'cl':''} ${w.path===selected?'sel':''}" data-p="${esc(w.path)}" title="${n?`Claude running (PIDs ${w.claude.join(', ')})`:''}">
     <div class="acts">${active ? `<button data-close="${esc(w.path)}" title="Close VS Code session">✕</button>` : ''}
     ${w.main ? '' : `<button data-rm="${esc(w.path)}" data-repo="${esc(g.repo)}" data-ext="${w.claude.join(',')}" title="Remove worktree">🗑</button>`}</div>
-    <div class="b">${active?`<span class="rt" style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}</span>`:''}${esc(w.branch||'?')}${n>1?`<span class="c">×${n}</span>`:''}</div>
+    <div class="b">${active?`<span class="rt" style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}</span>`:''}${esc(w.branch||'?')}</div>
     <div class="p">${esc(tilde(w.path))}</div></div>`;
 }
 function render() {
