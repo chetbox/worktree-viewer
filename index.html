@@ -24,7 +24,8 @@ h3.rc{color:oklch(.78 .12 var(--h));cursor:grab}
 .pr.iss .n{color:#a371f7}.me{background:#a371f7;color:#fff;border-radius:8px;padding:0 5px;font-size:10px;margin-right:6px}
 .nm{display:block;width:100%;box-sizing:border-box;margin:3px 0 1px;padding:3px 6px;background:#2a2a2a;color:#ddd;border:1px solid #0e639c;border-radius:4px;outline:none;font:12px ui-monospace,monospace}
 .acts{position:absolute;right:6px;top:4px;display:none;gap:3px}.wt:hover .acts{display:flex}.acts button{padding:1px 5px;font-size:11px}
-h3 .h{float:right;font-size:10px;padding:1px 6px;text-transform:none;display:none}h3:hover .h{display:inline}
+h3 .h{float:right;font-size:10px;padding:1px 6px;text-transform:none;display:none;margin-left:3px}h3:hover .h{display:inline}
+h3 .pin{opacity:.5}h3 .pin:hover{opacity:1}h3 .pin.on{display:inline;opacity:1;background:none}h3 .pin.on:hover{background:#444}
 #q{width:100%;box-sizing:border-box;margin-top:8px;padding:5px 8px;background:#2a2a2a;color:#ddd;border:1px solid #444;border-radius:4px;outline:none}#q:focus{border-color:#0e639c}
 #empty{margin:auto;color:#666}button{background:#333;color:#ddd;border:0;padding:4px 8px;border-radius:4px;cursor:pointer}
 button:hover{background:#444}
@@ -69,9 +70,11 @@ const issueBr = JSON.parse(pref('issueBranches') || '{}');
 let order = [], dragging = null, naming = false; // order: open worktree paths, in the order the user dragged them into
 // Repo paths, in the order the user dragged the repo sections into. Repos not in it go last. Remembered.
 let repoOrder = JSON.parse(pref('repoOrder') || '[]');
+// Pinned repo paths. Pinned repos stay above the others; within each set, repoOrder applies. Remembered.
+const pinned = new Set(JSON.parse(pref('pinnedRepos') || '[]'));
 const sortedGroups = () => {
   const ix = r => { const i = repoOrder.indexOf(r); return i < 0 ? 1e9 : i; };
-  return [...last.groups].sort((a, b) => ix(a.repo) - ix(b.repo));
+  return [...last.groups].sort((a, b) => pinned.has(b.repo) - pinned.has(a.repo) || ix(a.repo) - ix(b.repo));
 };
 
 async function refresh() {
@@ -119,7 +122,7 @@ function render() {
       h += `<div class="sub ${closed?'shut':''}" data-sub="${esc(g.repo + '\n' + kind)}">${label} (${n})</div>`;
       return !closed;
     };
-    h += `<div class="grp" data-repo="${esc(g.repo)}"><h3 class="rc" draggable="true" title="Drag to reorder repos" style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}<button class="h" data-addwt="${esc(g.repo)}" title="Add worktree">+ worktree</button></h3>`;
+    h += `<div class="grp" data-repo="${esc(g.repo)}"><h3 class="rc" draggable="true" title="Drag to reorder repos" style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}<button class="h pin ${pinned.has(g.repo)?'on':''}" data-pin="${esc(g.repo)}" title="${pinned.has(g.repo)?'Unpin':'Pin to top'}">📌</button><button class="h" data-addwt="${esc(g.repo)}" title="Add worktree">+ worktree</button></h3>`;
     if (prs.length && sub('prs', 'Pull requests', prs.length)) h += prs.map(pr =>
       `<div class="pr ${pr.wt?'':'out'} ${pr.isDraft?'draft':''} ${pr.wt&&views[pr.wt]?'wt-on':''}" data-repo="${esc(g.repo)}" data-n="${pr.number}" data-br="${esc(pr.headRefName)}" data-wt="${esc(pr.wt||'')}"
         title="${esc(pr.headRefName)}${pr.wt?' — '+esc(tilde(pr.wt)):' — not checked out (click to create worktree)'}"><span class="n">#${pr.number}</span>${esc(pr.title)}<span class="a">${esc(pr.author||'')}</span></div>`).join('');
@@ -135,6 +138,7 @@ function render() {
 list.onclick = e => {
   const t = e.target;
   if (t.dataset.addwt) { e.stopPropagation(); return addWorktree(t.dataset.addwt, t); }
+  if (t.dataset.pin) { e.stopPropagation(); const r = t.dataset.pin; pinned.has(r) ? pinned.delete(r) : pinned.add(r); pref('pinnedRepos', JSON.stringify([...pinned])); return render(); }
   if (t.dataset.rm) { e.stopPropagation(); return removeWorktree(t.dataset.repo, t.dataset.rm, t.dataset.ext); }
   if (t.dataset.close) { e.stopPropagation(); return closeView(t.dataset.close); }
   const s = t.closest('.sub');
