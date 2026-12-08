@@ -182,8 +182,12 @@ let server;
 async function startServer() {
   ensureExtension();
   if (await serverUp()) return console.log(`Using the VS Code server that already runs on port ${PORT}`);
+  // Write output to a file, not to this app's stdio. The server can outlive the app. If it holds the app's
+  // terminal and that terminal closes, every later process spawn fails with EBADF and no extension starts.
+  const log = fs.openSync(path.join(DATA, 'server.log'), 'a');
   server = spawn('code', ['serve-web', '--without-connection-token', '--accept-server-license-terms',
-    '--host', '127.0.0.1', '--server-data-dir', DATA, '--port', String(PORT)], { stdio: 'inherit', env: childEnv() });
+    '--host', '127.0.0.1', '--server-data-dir', DATA, '--port', String(PORT)], { stdio: ['ignore', log, log], env: childEnv() });
+  fs.closeSync(log);
 }
 
 // Two copies on the same browser data folder can't both open VS Code's storage, and VS Code then shows nothing.
