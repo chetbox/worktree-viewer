@@ -184,6 +184,7 @@ async function startServer() {
   if (await serverUp()) return console.log(`Using the VS Code server that already runs on port ${PORT}`);
   // Write output to a file, not to this app's stdio. The server can outlive the app. If it holds the app's
   // terminal and that terminal closes, every later process spawn fails with EBADF and no extension starts.
+  fs.mkdirSync(DATA, { recursive: true });
   const log = fs.openSync(path.join(DATA, 'server.log'), 'a');
   server = spawn('code', ['serve-web', '--without-connection-token', '--accept-server-license-terms',
     '--host', '127.0.0.1', '--server-data-dir', DATA, '--port', String(PORT)], { stdio: ['ignore', log, log], env: childEnv() });
