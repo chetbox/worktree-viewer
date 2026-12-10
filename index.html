@@ -11,6 +11,7 @@ h3{font-size:11px;text-transform:uppercase;color:#888;margin:12px 4px 4px}
 .wt.cl::before{background:#d97757}
 .wt.idle{padding:2px 8px 2px 12px;opacity:.55}.wt.idle:hover{opacity:1}
 .wt.idle .b{font-weight:400;font-size:12px}.wt.idle .p{font-size:10px}
+.p .br{color:#bbb;margin-right:6px}
 .b{font-weight:600;padding-right:40px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.p{color:#888;font-size:11px;word-break:break-all}
 .rt{display:inline-block;font-size:10px;font-weight:600;padding:0 5px;border-radius:3px;margin-right:6px;vertical-align:1px;color:oklch(.88 .09 var(--h));background:oklch(.38 .08 var(--h))}
 h3.rc{color:oklch(.78 .12 var(--h));cursor:grab}
@@ -83,12 +84,14 @@ const sortedGroups = () => {
   return [...last.groups].sort((a, b) => (b.repo === homeRepo) - (a.repo === homeRepo) ||
     pinned.has(b.repo) - pinned.has(a.repo) || ix(a.repo) - ix(b.repo));
 };
-// The home repo's tasks, each with the [group, worktree] pairs of the repos in its repos/ folder
+// The home repo's tasks, each with the [group, worktree] pairs of the other repos it works on: worktrees in its
+// repos/ folder, and worktrees on the task's branch wherever they are (Claude makes these next to each repo)
 function tasks() {
   const home = last.groups.find(g => g.repo === homeRepo);
   if (!home) return [];
+  const ofTask = (w, x) => x.path.startsWith(w.path + '/repos/') || (!x.main && x.branch === w.branch);
   return home.worktrees.filter(w => !w.main).map(w => ({ g: home, w,
-    kids: last.groups.filter(g => g !== home).flatMap(g => g.worktrees.filter(x => x.path.startsWith(w.path + '/repos/')).map(x => [g, x])) }));
+    kids: last.groups.filter(g => g !== home).flatMap(g => g.worktrees.filter(x => ofTask(w, x)).map(x => [g, x])) }));
 }
 
 async function refresh() {
@@ -106,21 +109,25 @@ const hue = repo => {
   return ((repoNum[repo] * 137.508 + 25) % 360).toFixed(1);
 };
 const tilde = p => last.home && (p === last.home || p.startsWith(last.home + '/')) ? '~' + p.slice(last.home.length) : p;
+// The latest Claude session's name, if the worktree has one
+// A row's name: its latest Claude session's name if it has one, else its branch. With a session name, the branch moves next to the path.
+const name = w => esc(w.title || w.branch || '?');
+const where = w => (w.title ? `<span class="br">${esc(w.branch || '?')}</span>` : '') + esc(tilde(w.path));
 function wtRow(g, w, active) {
   const n = w.claude.length;
   return `<div ${active?'draggable="true"':''} class="wt ${active?'':'idle'} ${n?'cl':''} ${w.path===selected?'sel':''}" data-p="${esc(w.path)}" title="${n?`Claude running (PIDs ${w.claude.join(', ')})`:''}">
     <div class="acts">${active ? `<button data-close="${esc(w.path)}" title="Close VS Code session">✕</button>` : ''}
     ${w.main ? '' : `<button data-rm="${esc(w.path)}" data-repo="${esc(g.repo)}" data-ext="${w.claude.join(',')}" title="Remove worktree">🗑</button>`}</div>
-    <div class="b">${active?`<span class="rt" style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}</span>`:''}${esc(w.branch||'?')}</div>
-    <div class="p">${esc(tilde(w.path))}</div></div>`;
+    <div class="b">${active?`<span class="rt" style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}</span>`:''}${name(w)}</div>
+    <div class="p">${where(w)}</div></div>`;
 }
 // A task, then the worktrees of the repos it works on, indented under it
 function taskRows({ g, w, kids }) {
-  const row = (rg, x, label, acts, cls) => `<div class="wt ${cls} ${views[x.path]?'':'idle'} ${x.claude.length?'cl':''} ${x.path===selected?'sel':''}" data-p="${esc(x.path)}" title="${x.claude.length?`Claude running (PIDs ${x.claude.join(', ')})`:''}">
-    <div class="acts">${acts}</div><div class="b">${label}</div><div class="p">${esc(tilde(x.path))}</div></div>`;
-  return row(g, w, esc(w.branch || '?'),
+  const row = (rg, x, label, acts, cls) => `<div class="wt ${cls} ${views[x.path]||cls==='task'?'':'idle'} ${x.claude.length?'cl':''} ${x.path===selected?'sel':''}" data-p="${esc(x.path)}" title="${x.claude.length?`Claude running (PIDs ${x.claude.join(', ')})`:''}">
+    <div class="acts">${acts}</div><div class="b">${label}</div><div class="p">${where(x)}</div></div>`;
+  return row(g, w, name(w),
       `<button data-addrepo="${esc(w.path)}" title="Add a repo to this task">+ repo</button><button data-rmtask="${esc(w.path)}" title="Remove the task and its repos' worktrees">🗑</button>`, 'task') +
-    kids.map(([kg, x]) => row(kg, x, `<span class="rt" style="--h:${hue(kg.repo)}">${esc(kg.repo.split('/').pop())}</span>${esc(x.branch || '?')}`,
+    kids.map(([kg, x]) => row(kg, x, `<span class="rt" style="--h:${hue(kg.repo)}">${esc(kg.repo.split('/').pop())}</span>${name(x)}`,
       `<button data-rm="${esc(x.path)}" data-repo="${esc(kg.repo)}" data-ext="${x.claude.join(',')}" title="Remove this repo's worktree">🗑</button>`, 'child')).join('');
 }
 function render() {
@@ -128,19 +135,19 @@ function render() {
   const terms = q.value.toLowerCase().split(/\s+/).filter(Boolean);
   const m = (...xs) => { const hay = xs.join(' ').toLowerCase(); return terms.every(t => hay.includes(t)); };
   let h = '';
-  const active = last.groups.flatMap(g => g.worktrees.filter(w => views[w.path] && m(g.repo, w.branch, w.path)).map(w => [g, w]));
+  const active = last.groups.flatMap(g => g.worktrees.filter(w => views[w.path] && m(g.repo, w.branch, w.path, w.title)).map(w => [g, w]));
   active.sort((a, b) => order.indexOf(a[1].path) - order.indexOf(b[1].path));
   if (active.length) h += `<h3>Open</h3>` + active.map(([g, w]) => wtRow(g, w, true)).join('');
   const ts = tasks(), inTask = new Set(ts.flatMap(t => t.kids.map(([, x]) => x.path)));
   for (const g of sortedGroups()) {
     const isHome = g.repo === homeRepo;
-    const shown = isHome ? ts.filter(t => [[g, t.w], ...t.kids].some(([kg, x]) => m(kg.repo, x.branch, x.path))) : [];
+    const shown = isHome ? ts.filter(t => [[g, t.w], ...t.kids].some(([kg, x]) => m(kg.repo, x.branch, x.path, x.title))) : [];
     const prs = (g.prs || []).filter(pr => m(g.repo, pr.number, pr.title, pr.headRefName, pr.author));
     const issues = (g.issues || []).filter(i => m(g.repo, i.number, i.title, i.branch)).map(i => {
       const br = issueBr[g.repo + '#' + i.number] || i.branch;
       return { ...i, br, wt: g.worktrees.find(w => w.branch === br)?.path };
     });
-    const idle = g.worktrees.filter(w => !views[w.path] && !inTask.has(w.path) && !(isHome && !w.main) && m(g.repo, w.branch, w.path));
+    const idle = g.worktrees.filter(w => !views[w.path] && !inTask.has(w.path) && !(isHome && !w.main) && m(g.repo, w.branch, w.path, w.title));
     if (!prs.length && !issues.length && !idle.length && !shown.length && !isHome) continue;
     // A sub-section heading toggles its rows. While you filter, all matching rows show.
     const sub = (kind, label, n) => {
@@ -338,6 +345,7 @@ function open(p) {
   selected = p; empty.style.display = 'none';
   if (!views[p]) { // one webview per worktree so switching is instant
     const v = document.createElement('webview');
+    v.setAttribute('allowpopups', ''); // links call window.open; main.js sends them to the default browser
     v.src = `http://127.0.0.1:${port}/?folder=${encodeURIComponent(p)}`;
     v.partition = 'persist:vscode-dark';
     v.addEventListener('dom-ready', () => seedSettings(v));
