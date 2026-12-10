@@ -82,6 +82,10 @@ function readTitles(file, t, size) {
 }
 
 ipcMain.on('app-dir', e => { e.returnValue = __dirname; });
+// Which of these folders no longer exist
+ipcMain.handle('missing', (_, paths) => paths.filter(p => !fs.existsSync(p)));
+// The home repo, for task-hook.sh. The page keeps the setting; this copies it where the hook can read it.
+ipcMain.handle('home:set', (_, repo) => fs.writeFileSync(path.join(__dirname, 'home-repo'), repo));
 ipcMain.handle('scan', async () => {
   const repos = [...new Set(ROOTS.flatMap(r => findRepos(r)))];
   const ext = await claudeSessions();

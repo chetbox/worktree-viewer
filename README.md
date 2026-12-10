@@ -95,6 +95,8 @@ To add a repo to a task:
 - **Claude** runs `task-repo <path-to-repo>` from anywhere in the task. Claude sessions started from this app have `task-repo` on their `PATH`. Elsewhere, run `bin/task-repo` from this folder.
 - **You** click **+ repo** on the task and pick any repo the app found.
 
+Claude sessions started from this app in a task are told about `task-repo` when they start. If one of them, or one of its subagents, runs `git worktree add`, it is stopped and told to run `task-repo` instead, because the app wouldn't show that worktree under the task. You don't need to say any of this in the home repo. See `task-hook.sh`.
+
 The new branch starts from the repo's `origin` default branch, or from the repo's local `HEAD` if it has no `origin`. If a branch with the task's name already exists in that repo, `task-repo` uses it. It also adds `/repos/` to the home repo's `.git/info/exclude`, so git ignores the task's `repos/` folder.
 
 Clicking 🗑 on a task stops its Claude sessions and removes all its worktrees. All the branches are kept.
