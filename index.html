@@ -34,12 +34,15 @@ body.dragging{cursor:col-resize;user-select:none}body.dragging webview{pointer-e
 #hide{float:right}
 .moving{opacity:.4}.wt.before,.grp.before{box-shadow:inset 0 2px #0e639c}.wt.after,.grp.after{box-shadow:inset 0 -2px #0e639c}
 body.collapsed #side{display:none}
+.wt.child{margin-left:14px}
+#menu{display:none;position:fixed;z-index:10;background:#252526;border:1px solid #454545;border-radius:5px;padding:4px;box-shadow:0 4px 12px #0008;min-width:180px}
+#menu div{padding:4px 10px;border-radius:3px;cursor:pointer}#menu div:hover{background:#094771}.wt.task .b{padding-right:90px}
 body.collapsed #drag{width:14px;margin:0;cursor:pointer;background:#252526;border-right:1px solid #333;display:flex;align-items:center;justify-content:center}
 body.collapsed #drag::after{content:'›';color:#888}body.collapsed #drag:hover::after{color:#fff}
 </style></head><body>
 <div id="side"><button id="hide" onclick="setCollapsed(true)" title="Hide sidebar">«</button><button onclick="refresh()">⟳ Refresh</button> <span id="st" class="p"></span>
 <input id="q" placeholder="Filter repos / branches / paths…" autofocus><div id="list"></div></div>
-<div id="drag"></div>
+<div id="drag"></div><div id="menu"></div>
 <div id="main"><div id="empty">Select a worktree</div></div>
 <script>
 // ---- Sidebar: drag the edge to resize, « to hide. The width and state are remembered. ----
@@ -72,10 +75,21 @@ let order = [], dragging = null, naming = false; // order: open worktree paths, 
 let repoOrder = JSON.parse(pref('repoOrder') || '[]');
 // Pinned repo paths. Pinned repos stay above the others; within each set, repoOrder applies. Remembered.
 const pinned = new Set(JSON.parse(pref('pinnedRepos') || '[]'));
+// The home repo: every task starts there. A task is a worktree of the home repo; the worktrees of other repos
+// that it works on live in its repos/ folder. The home repo shows first. Remembered.
+let homeRepo = pref('homeRepo') || '';
 const sortedGroups = () => {
   const ix = r => { const i = repoOrder.indexOf(r); return i < 0 ? 1e9 : i; };
-  return [...last.groups].sort((a, b) => pinned.has(b.repo) - pinned.has(a.repo) || ix(a.repo) - ix(b.repo));
+  return [...last.groups].sort((a, b) => (b.repo === homeRepo) - (a.repo === homeRepo) ||
+    pinned.has(b.repo) - pinned.has(a.repo) || ix(a.repo) - ix(b.repo));
 };
+// The home repo's tasks, each with the [group, worktree] pairs of the repos in its repos/ folder
+function tasks() {
+  const home = last.groups.find(g => g.repo === homeRepo);
+  if (!home) return [];
+  return home.worktrees.filter(w => !w.main).map(w => ({ g: home, w,
+    kids: last.groups.filter(g => g !== home).flatMap(g => g.worktrees.filter(x => x.path.startsWith(w.path + '/repos/')).map(x => [g, x])) }));
+}
 
 async function refresh() {
   const d = await api.scan(); port = d.port; last = d;
@@ -100,6 +114,15 @@ function wtRow(g, w, active) {
     <div class="b">${active?`<span class="rt" style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}</span>`:''}${esc(w.branch||'?')}</div>
     <div class="p">${esc(tilde(w.path))}</div></div>`;
 }
+// A task, then the worktrees of the repos it works on, indented under it
+function taskRows({ g, w, kids }) {
+  const row = (rg, x, label, acts, cls) => `<div class="wt ${cls} ${views[x.path]?'':'idle'} ${x.claude.length?'cl':''} ${x.path===selected?'sel':''}" data-p="${esc(x.path)}" title="${x.claude.length?`Claude running (PIDs ${x.claude.join(', ')})`:''}">
+    <div class="acts">${acts}</div><div class="b">${label}</div><div class="p">${esc(tilde(x.path))}</div></div>`;
+  return row(g, w, esc(w.branch || '?'),
+      `<button data-addrepo="${esc(w.path)}" title="Add a repo to this task">+ repo</button><button data-rmtask="${esc(w.path)}" title="Remove the task and its repos' worktrees">🗑</button>`, 'task') +
+    kids.map(([kg, x]) => row(kg, x, `<span class="rt" style="--h:${hue(kg.repo)}">${esc(kg.repo.split('/').pop())}</span>${esc(x.branch || '?')}`,
+      `<button data-rm="${esc(x.path)}" data-repo="${esc(kg.repo)}" data-ext="${x.claude.join(',')}" title="Remove this repo's worktree">🗑</button>`, 'child')).join('');
+}
 function render() {
   if (!last || dragging || naming) return; // a re-render would remove the dragged row or the branch-name box
   const terms = q.value.toLowerCase().split(/\s+/).filter(Boolean);
@@ -108,21 +131,26 @@ function render() {
   const active = last.groups.flatMap(g => g.worktrees.filter(w => views[w.path] && m(g.repo, w.branch, w.path)).map(w => [g, w]));
   active.sort((a, b) => order.indexOf(a[1].path) - order.indexOf(b[1].path));
   if (active.length) h += `<h3>Open</h3>` + active.map(([g, w]) => wtRow(g, w, true)).join('');
+  const ts = tasks(), inTask = new Set(ts.flatMap(t => t.kids.map(([, x]) => x.path)));
   for (const g of sortedGroups()) {
+    const isHome = g.repo === homeRepo;
+    const shown = isHome ? ts.filter(t => [[g, t.w], ...t.kids].some(([kg, x]) => m(kg.repo, x.branch, x.path))) : [];
     const prs = (g.prs || []).filter(pr => m(g.repo, pr.number, pr.title, pr.headRefName, pr.author));
     const issues = (g.issues || []).filter(i => m(g.repo, i.number, i.title, i.branch)).map(i => {
       const br = issueBr[g.repo + '#' + i.number] || i.branch;
       return { ...i, br, wt: g.worktrees.find(w => w.branch === br)?.path };
     });
-    const idle = g.worktrees.filter(w => !views[w.path] && m(g.repo, w.branch, w.path));
-    if (!prs.length && !issues.length && !idle.length) continue;
+    const idle = g.worktrees.filter(w => !views[w.path] && !inTask.has(w.path) && !(isHome && !w.main) && m(g.repo, w.branch, w.path));
+    if (!prs.length && !issues.length && !idle.length && !shown.length && !isHome) continue;
     // A sub-section heading toggles its rows. While you filter, all matching rows show.
     const sub = (kind, label, n) => {
       const closed = !terms.length && !opened.has(g.repo + '\n' + kind);
       h += `<div class="sub ${closed?'shut':''}" data-sub="${esc(g.repo + '\n' + kind)}">${label} (${n})</div>`;
       return !closed;
     };
-    h += `<div class="grp" data-repo="${esc(g.repo)}"><h3 class="rc" draggable="true" title="Drag to reorder repos" style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}<button class="h pin ${pinned.has(g.repo)?'on':''}" data-pin="${esc(g.repo)}" title="${pinned.has(g.repo)?'Unpin':'Pin to top'}">📌</button><button class="h" data-addwt="${esc(g.repo)}" title="Add worktree">+ worktree</button></h3>`;
+    h += `<div class="grp" data-repo="${esc(g.repo)}"><h3 class="rc" draggable="true" title="Drag to reorder repos. Right-click for more." style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}${isHome ? '' : `<button class="h pin ${pinned.has(g.repo)?'on':''}" data-pin="${esc(g.repo)}" title="${pinned.has(g.repo)?'Unpin':'Pin to top'}">📌</button>`}${isHome ? `<button class="h pin on" title="The home repo, where tasks start. Right-click to change.">🏠</button>`
+      : homeRepo ? '' : `<button class="h pin" data-home="${esc(g.repo)}" title="Use as the home repo, where tasks start">🏠</button>`}<button class="h" data-addwt="${esc(g.repo)}" title="${isHome?'Start a task: a new worktree of this repo':'Add worktree'}">${isHome?'+ task':'+ worktree'}</button></h3>`;
+    if (isHome) h += `<div class="sub" style="cursor:default">Tasks (${shown.length})</div>` + shown.map(taskRows).join('');
     if (prs.length && sub('prs', 'Pull requests', prs.length)) h += prs.map(pr =>
       `<div class="pr ${pr.wt?'':'out'} ${pr.isDraft?'draft':''} ${pr.wt&&views[pr.wt]?'wt-on':''}" data-repo="${esc(g.repo)}" data-n="${pr.number}" data-br="${esc(pr.headRefName)}" data-wt="${esc(pr.wt||'')}"
         title="${esc(pr.headRefName)}${pr.wt?' — '+esc(tilde(pr.wt)):' — not checked out (click to create worktree)'}"><span class="n">#${pr.number}</span>${esc(pr.title)}<span class="a">${esc(pr.author||'')}</span></div>`).join('');
@@ -138,7 +166,10 @@ function render() {
 list.onclick = e => {
   const t = e.target;
   if (t.dataset.addwt) { e.stopPropagation(); return addWorktree(t.dataset.addwt, t); }
-  if (t.dataset.pin) { e.stopPropagation(); const r = t.dataset.pin; pinned.has(r) ? pinned.delete(r) : pinned.add(r); pref('pinnedRepos', JSON.stringify([...pinned])); return render(); }
+  if (t.dataset.pin) { e.stopPropagation(); return togglePin(t.dataset.pin); }
+  if (t.dataset.home) { e.stopPropagation(); return setHome(t.dataset.home); }
+  if (t.dataset.addrepo) { e.stopPropagation(); return pickRepo(t.dataset.addrepo, t.closest('.wt')); }
+  if (t.dataset.rmtask) { e.stopPropagation(); return removeTask(t.dataset.rmtask); }
   if (t.dataset.rm) { e.stopPropagation(); return removeWorktree(t.dataset.repo, t.dataset.rm, t.dataset.ext); }
   if (t.dataset.close) { e.stopPropagation(); return closeView(t.dataset.close); }
   const s = t.closest('.sub');
@@ -146,6 +177,28 @@ list.onclick = e => {
   const pr = t.closest('.pr'); if (pr) return pr.dataset.wt ? open(pr.dataset.wt) : pr.dataset.issue ? nameBranch(pr) : checkoutPr(pr);
   const w = t.closest('.wt'); if (w) open(w.dataset.p);
 };
+const setHome = r => { homeRepo = r; pref('homeRepo', r); render(); };
+const togglePin = r => { pinned.has(r) ? pinned.delete(r) : pinned.add(r); pref('pinnedRepos', JSON.stringify([...pinned])); render(); };
+// Right-click a repo heading for a menu of its settings
+list.oncontextmenu = e => {
+  const g = e.target.closest('.grp'); if (!g || !e.target.closest('h3')) return;
+  e.preventDefault();
+  const r = g.dataset.repo, home = r === homeRepo;
+  const items = [
+    home ? ['Stop using as the home repo', () => setHome('')]
+         : [homeRepo ? 'Use as the home repo instead' : 'Use as the home repo', () => setHome(r)],
+    ...(home ? [] : [[pinned.has(r) ? 'Unpin' : 'Pin to top', () => togglePin(r)]]),
+  ];
+  menu.innerHTML = items.map(([label], i) => `<div data-i="${i}">${esc(label)}</div>`).join('');
+  menu.onclick = ev => { const i = ev.target.dataset.i; hideMenu(); if (i) items[i][1](); };
+  menu.style.display = 'block';
+  menu.style.left = Math.min(e.clientX, innerWidth - menu.offsetWidth - 4) + 'px';
+  menu.style.top = Math.min(e.clientY, innerHeight - menu.offsetHeight - 4) + 'px';
+};
+const hideMenu = () => { menu.style.display = 'none'; };
+addEventListener('mousedown', e => { if (!menu.contains(e.target)) hideMenu(); });
+addEventListener('keydown', e => { if (e.key === 'Escape') hideMenu(); });
+addEventListener('blur', hideMenu);
 // Drag a row in the Open section, or a repo heading, to reorder them.
 const DRAG = { wt: { target: '.wt[draggable]', key: el => el.dataset.p },
                repo: { target: '.grp', key: el => el.dataset.repo } };
@@ -200,6 +253,39 @@ function nameBranch(el) {
     issueBr[repo + '#' + issue] = br; pref('issueBranches', JSON.stringify(issueBr));
     await refresh(); open(r.path);
   };
+}
+// Show a list of repos to add to the task. Picking one adds its worktree; Escape or clicking away cancels.
+function pickRepo(taskPath, el) {
+  if (naming) return;
+  const have = new Set(tasks().find(t => t.w.path === taskPath)?.kids.map(([g]) => g.repo));
+  const repos = last.groups.map(g => g.repo).filter(r => r !== homeRepo && !have.has(r)).sort((a, b) => a.split('/').pop().localeCompare(b.split('/').pop()));
+  if (!repos.length) return alert('There are no other repos to add.');
+  naming = true;
+  el.insertAdjacentHTML('beforeend', `<select class="nm"><option value="">Add a repo…</option>${repos.map(r => `<option value="${esc(r)}">${esc(r.split('/').pop())} — ${esc(tilde(r))}</option>`).join('')}</select>`);
+  const sel = el.querySelector('.nm'); sel.focus();
+  const cancel = () => { if (naming && !sel.disabled) { naming = false; render(); } };
+  sel.onclick = e => e.stopPropagation();
+  sel.onblur = cancel;
+  sel.onkeydown = e => { if (e.key === 'Escape') cancel(); };
+  sel.onchange = async () => {
+    if (!sel.value) return;
+    sel.disabled = true; el.insertAdjacentHTML('beforeend', '<i>adding worktree…</i>');
+    const r = await task.addRepo(taskPath, sel.value);
+    naming = false;
+    if (!r.ok) alert('Could not add the repo:\n' + r.err);
+    refresh();
+  };
+}
+async function removeTask(taskPath) {
+  const t = tasks().find(t => t.w.path === taskPath); if (!t) return;
+  const repos = t.kids.map(([g, x]) => ({ repo: g.repo, path: x.path })), pids = t.w.claude;
+  if (!confirm(`Remove task ${t.w.branch}?\n\nThis removes these worktrees and keeps their branches:\n${[...repos.map(r => r.path), taskPath].map(tilde).join('\n')}\n\nIt also stops ${pids.length} Claude session(s) running there.`)) return;
+  let r = await task.remove(homeRepo, taskPath, repos, pids, false);
+  if (!r.ok && confirm(`git refused to remove ${tilde(r.path)}:\n${r.err}\n\nForce remove the rest (discards uncommitted changes)?`))
+    r = await task.remove(homeRepo, taskPath, repos, [], true);
+  if (!r.ok) alert('Remove failed:\n' + r.err);
+  else for (const p of [...repos.map(r => r.path), taskPath]) if (views[p]) closeView(p);
+  refresh();
 }
 async function checkoutPr(el) {
   if (el.dataset.busy) return; el.dataset.busy = 1; el.style.opacity = 1; el.insertAdjacentHTML('beforeend', ' <i>checking out…</i>');

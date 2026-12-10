@@ -66,6 +66,48 @@ New worktrees are created next to the repo, in a `<repo>-worktrees` folder:
 ~/Code/my-app-worktrees/fix-login-bug
 ```
 
+## Tasks across several repos: the home repo
+
+For work that spans several repos, start every task from one "home" repo. Hover over a repo's heading and click 🏠 to make it the home repo. (Once there is a home repo, the 🏠 button no longer shows on other repos: right-click a repo's heading to change the home repo, or to pin it.) It moves to the top of the sidebar, and its **+ task** button starts a task: a new worktree of the home repo on a randomly named branch.
+
+A task keeps worktrees of the other repos it needs inside its own `repos/` folder, on a branch named after the task:
+
+```
+~/Code/home-worktrees/brave-otter                ← the task (branch brave-otter)
+~/Code/home-worktrees/brave-otter/repos/my-app   ← my-app worktree (branch brave-otter)
+~/Code/home-worktrees/brave-otter/repos/my-api   ← my-api worktree (branch brave-otter)
+```
+
+The sidebar lists these under the task. A Claude session started in the task folder can reach all of them.
+
+To add a repo to a task:
+
+- **Claude** runs `task-repo <path-to-repo>` from anywhere in the task. Claude sessions started from this app have `task-repo` on their `PATH`. Elsewhere, run `bin/task-repo` from this folder.
+- **You** click **+ repo** on the task and pick any repo the app found.
+
+The new branch starts from the repo's `origin` default branch, or from the repo's local `HEAD` if it has no `origin`. If a branch with the task's name already exists in that repo, `task-repo` uses it. It also adds `/repos/` to the home repo's `.git/info/exclude`, so git ignores the task's `repos/` folder.
+
+Clicking 🗑 on a task stops its Claude sessions and removes all its worktrees. All the branches are kept.
+
+### What goes in the home repo
+
+Put an `AGENTS.md` (or `CLAUDE.md`) in the home repo that lists the repos and how to use them. For example:
+
+```markdown
+# Home
+
+Every task starts here. Code lives in other repos. Before you change a repo, add it to this task:
+
+    task-repo <path>
+
+This prints the path of the repo's worktree for this task (under `repos/`). Work and commit there.
+
+## Repos
+
+- `~/Code/my-app`: the web front end (React)
+- `~/Code/my-api`: the backend API (Go)
+```
+
 ## Security notes
 
 - The embedded VS Code server listens on `127.0.0.1:8765` **without a connection token**. Any process on your machine can connect to it.
