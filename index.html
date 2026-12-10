@@ -36,6 +36,7 @@ body.dragging{cursor:col-resize;user-select:none}body.dragging webview{pointer-e
 body.collapsed #side{display:none}
 .wt.child{margin-left:14px}
 #menu{display:none;position:fixed;z-index:10;background:#252526;border:1px solid #454545;border-radius:5px;padding:4px;box-shadow:0 4px 12px #0008;min-width:180px}
+.su{font-size:10px;font-weight:400;color:#888;margin-left:6px}.su.bad{color:#f85149;cursor:pointer;text-decoration:underline}
 #menu div{padding:4px 10px;border-radius:3px;cursor:pointer}#menu div:hover{background:#094771}.wt.task .b{padding-right:90px}
 body.collapsed #drag{width:14px;margin:0;cursor:pointer;background:#252526;border-right:1px solid #333;display:flex;align-items:center;justify-content:center}
 body.collapsed #drag::after{content:'›';color:#888}body.collapsed #drag:hover::after{color:#fff}
@@ -106,18 +107,21 @@ const hue = repo => {
   return ((repoNum[repo] * 137.508 + 25) % 360).toFixed(1);
 };
 const tilde = p => last.home && (p === last.home || p.startsWith(last.home + '/')) ? '~' + p.slice(last.home.length) : p;
+// "setting up…" while a new worktree's setup command runs; "setup failed" (click for the log) if it failed
+const setupBadge = p => { const s = last.setups[p]; return !s ? '' : s.state === 'running' ? '<span class="su">setting up…</span>'
+  : `<span class="su bad" data-setuplog="${esc(p)}" title="Show the setup log">setup failed</span>`; };
 function wtRow(g, w, active) {
   const n = w.claude.length;
   return `<div ${active?'draggable="true"':''} class="wt ${active?'':'idle'} ${n?'cl':''} ${w.path===selected?'sel':''}" data-p="${esc(w.path)}" title="${n?`Claude running (PIDs ${w.claude.join(', ')})`:''}">
     <div class="acts">${active ? `<button data-close="${esc(w.path)}" title="Close VS Code session">✕</button>` : ''}
     ${w.main ? '' : `<button data-rm="${esc(w.path)}" data-repo="${esc(g.repo)}" data-ext="${w.claude.join(',')}" title="Remove worktree">🗑</button>`}</div>
-    <div class="b">${active?`<span class="rt" style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}</span>`:''}${esc(w.branch||'?')}</div>
+    <div class="b">${active?`<span class="rt" style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}</span>`:''}${esc(w.branch||'?')}${setupBadge(w.path)}</div>
     <div class="p">${esc(tilde(w.path))}</div></div>`;
 }
 // A task, then the worktrees of the repos it works on, indented under it
 function taskRows({ g, w, kids }) {
   const row = (rg, x, label, acts, cls) => `<div class="wt ${cls} ${views[x.path]?'':'idle'} ${x.claude.length?'cl':''} ${x.path===selected?'sel':''}" data-p="${esc(x.path)}" title="${x.claude.length?`Claude running (PIDs ${x.claude.join(', ')})`:''}">
-    <div class="acts">${acts}</div><div class="b">${label}</div><div class="p">${esc(tilde(x.path))}</div></div>`;
+    <div class="acts">${acts}</div><div class="b">${label}${setupBadge(x.path)}</div><div class="p">${esc(tilde(x.path))}</div></div>`;
   return row(g, w, esc(w.branch || '?'),
       `<button data-addrepo="${esc(w.path)}" title="Add a repo to this task">+ repo</button><button data-rmtask="${esc(w.path)}" title="Remove the task and its repos' worktrees">🗑</button>`, 'task') +
     kids.map(([kg, x]) => row(kg, x, `<span class="rt" style="--h:${hue(kg.repo)}">${esc(kg.repo.split('/').pop())}</span>${esc(x.branch || '?')}`,
@@ -148,7 +152,7 @@ function render() {
       h += `<div class="sub ${closed?'shut':''}" data-sub="${esc(g.repo + '\n' + kind)}">${label} (${n})</div>`;
       return !closed;
     };
-    h += `<div class="grp" data-repo="${esc(g.repo)}"><h3 class="rc" draggable="true" title="Drag to reorder repos. Right-click for more." style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}${isHome ? '' : `<button class="h pin ${pinned.has(g.repo)?'on':''}" data-pin="${esc(g.repo)}" title="${pinned.has(g.repo)?'Unpin':'Pin to top'}">📌</button>`}${isHome ? `<button class="h pin on" title="The home repo, where tasks start. Right-click to change.">🏠</button>`
+    h += `<div class="grp" data-repo="${esc(g.repo)}"><h3 class="rc" draggable="true" title="Drag to reorder repos. Right-click for more.${last.setupCommands[g.repo] ? esc('\nSetup command for new worktrees: ' + last.setupCommands[g.repo]) : ''}" style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}${isHome ? '' : `<button class="h pin ${pinned.has(g.repo)?'on':''}" data-pin="${esc(g.repo)}" title="${pinned.has(g.repo)?'Unpin':'Pin to top'}">📌</button>`}${isHome ? `<button class="h pin on" title="The home repo, where tasks start. Right-click to change.">🏠</button>`
       : homeRepo ? '' : `<button class="h pin" data-home="${esc(g.repo)}" title="Use as the home repo, where tasks start">🏠</button>`}<button class="h" data-addwt="${esc(g.repo)}" title="${isHome?'Start a task: a new worktree of this repo':'Add worktree'}">${isHome?'+ task':'+ worktree'}</button></h3>`;
     if (isHome) h += `<div class="sub" style="cursor:default">Tasks (${shown.length})</div>` + shown.map(taskRows).join('');
     if (prs.length && sub('prs', 'Pull requests', prs.length)) h += prs.map(pr =>
@@ -167,6 +171,7 @@ list.onclick = e => {
   const t = e.target;
   if (t.dataset.addwt) { e.stopPropagation(); return addWorktree(t.dataset.addwt, t); }
   if (t.dataset.pin) { e.stopPropagation(); return togglePin(t.dataset.pin); }
+  if (t.dataset.setuplog) { e.stopPropagation(); return setup.log(t.dataset.setuplog).then(l => { alert('The worktree setup command failed:\n\n' + l); refresh(); }); }
   if (t.dataset.home) { e.stopPropagation(); return setHome(t.dataset.home); }
   if (t.dataset.addrepo) { e.stopPropagation(); return pickRepo(t.dataset.addrepo, t.closest('.wt')); }
   if (t.dataset.rmtask) { e.stopPropagation(); return removeTask(t.dataset.rmtask); }
@@ -188,6 +193,7 @@ list.oncontextmenu = e => {
     home ? ['Stop using as the home repo', () => setHome('')]
          : [homeRepo ? 'Use as the home repo instead' : 'Use as the home repo', () => setHome(r)],
     ...(home ? [] : [[pinned.has(r) ? 'Unpin' : 'Pin to top', () => togglePin(r)]]),
+    [last.setupCommands[r] ? 'Edit worktree setup command…' : 'Set worktree setup command…', () => editSetup(g)],
   ];
   menu.innerHTML = items.map(([label], i) => `<div data-i="${i}">${esc(label)}</div>`).join('');
   menu.onclick = ev => { const i = ev.target.dataset.i; hideMenu(); if (i) items[i][1](); };
@@ -195,6 +201,20 @@ list.oncontextmenu = e => {
   menu.style.left = Math.min(e.clientX, innerWidth - menu.offsetWidth - 4) + 'px';
   menu.style.top = Math.min(e.clientY, innerHeight - menu.offsetHeight - 4) + 'px';
 };
+// Show a box under the repo heading to edit the command that runs in each new worktree. Enter saves (empty removes it).
+function editSetup(grp) {
+  if (naming) return; naming = true;
+  const repo = grp.dataset.repo;
+  grp.querySelector('h3').insertAdjacentHTML('afterend', `<input class="nm" spellcheck="false" placeholder="e.g. npm install" value="${esc(last.setupCommands[repo] || '')}" title="Runs in each new worktree of this repo (Enter to save, Esc to cancel)">`);
+  const inp = grp.querySelector('.nm'); inp.focus(); inp.select();
+  const cancel = () => { if (naming) { naming = false; render(); } };
+  inp.onblur = cancel;
+  inp.onkeydown = async e => {
+    if (e.key === 'Escape') return cancel();
+    if (e.key !== 'Enter') return;
+    naming = false; await setup.set(repo, inp.value.trim()); refresh();
+  };
+}
 const hideMenu = () => { menu.style.display = 'none'; };
 addEventListener('mousedown', e => { if (!menu.contains(e.target)) hideMenu(); });
 addEventListener('keydown', e => { if (e.key === 'Escape') hideMenu(); });
@@ -273,6 +293,7 @@ function pickRepo(taskPath, el) {
     const r = await task.addRepo(taskPath, sel.value);
     naming = false;
     if (!r.ok) alert('Could not add the repo:\n' + r.err);
+    else if (r.warn) alert('The repo was added, but its setup command failed:\n\n' + r.warn);
     refresh();
   };
 }
