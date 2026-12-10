@@ -68,7 +68,7 @@ New worktrees are created next to the repo, in a `<repo>-worktrees` folder:
 
 ## Tasks across several repos: the home repo
 
-For work that spans several repos, start every task from one "home" repo. Hover over a repo's heading and click 🏠 to make it the home repo. It moves to the top of the sidebar, and its **+ task** button starts a task: a new worktree of the home repo on a randomly named branch.
+For work that spans several repos, start every task from one "home" repo. Hover over a repo's heading and click 🏠 to make it the home repo. (Once there is a home repo, the 🏠 button no longer shows on other repos: right-click a repo's heading to change the home repo, or to pin it.) It moves to the top of the sidebar, and its **+ task** button starts a task: a new worktree of the home repo on a randomly named branch.
 
 A task keeps worktrees of the other repos it needs inside its own `repos/` folder, on a branch named after the task:
 

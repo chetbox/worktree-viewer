@@ -34,13 +34,15 @@ body.dragging{cursor:col-resize;user-select:none}body.dragging webview{pointer-e
 #hide{float:right}
 .moving{opacity:.4}.wt.before,.grp.before{box-shadow:inset 0 2px #0e639c}.wt.after,.grp.after{box-shadow:inset 0 -2px #0e639c}
 body.collapsed #side{display:none}
-.wt.child{margin-left:14px}.wt.task .b{padding-right:90px}
+.wt.child{margin-left:14px}
+#menu{display:none;position:fixed;z-index:10;background:#252526;border:1px solid #454545;border-radius:5px;padding:4px;box-shadow:0 4px 12px #0008;min-width:180px}
+#menu div{padding:4px 10px;border-radius:3px;cursor:pointer}#menu div:hover{background:#094771}.wt.task .b{padding-right:90px}
 body.collapsed #drag{width:14px;margin:0;cursor:pointer;background:#252526;border-right:1px solid #333;display:flex;align-items:center;justify-content:center}
 body.collapsed #drag::after{content:'›';color:#888}body.collapsed #drag:hover::after{color:#fff}
 </style></head><body>
 <div id="side"><button id="hide" onclick="setCollapsed(true)" title="Hide sidebar">«</button><button onclick="refresh()">⟳ Refresh</button> <span id="st" class="p"></span>
 <input id="q" placeholder="Filter repos / branches / paths…" autofocus><div id="list"></div></div>
-<div id="drag"></div>
+<div id="drag"></div><div id="menu"></div>
 <div id="main"><div id="empty">Select a worktree</div></div>
 <script>
 // ---- Sidebar: drag the edge to resize, « to hide. The width and state are remembered. ----
@@ -146,7 +148,8 @@ function render() {
       h += `<div class="sub ${closed?'shut':''}" data-sub="${esc(g.repo + '\n' + kind)}">${label} (${n})</div>`;
       return !closed;
     };
-    h += `<div class="grp" data-repo="${esc(g.repo)}"><h3 class="rc" draggable="true" title="Drag to reorder repos" style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}${isHome ? '' : `<button class="h pin ${pinned.has(g.repo)?'on':''}" data-pin="${esc(g.repo)}" title="${pinned.has(g.repo)?'Unpin':'Pin to top'}">📌</button>`}<button class="h pin ${isHome?'on':''}" data-home="${esc(g.repo)}" title="${isHome?'Stop using as the home repo':'Use as the home repo, where tasks start'}">🏠</button><button class="h" data-addwt="${esc(g.repo)}" title="${isHome?'Start a task: a new worktree of this repo':'Add worktree'}">${isHome?'+ task':'+ worktree'}</button></h3>`;
+    h += `<div class="grp" data-repo="${esc(g.repo)}"><h3 class="rc" draggable="true" title="Drag to reorder repos. Right-click for more." style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}${isHome ? '' : `<button class="h pin ${pinned.has(g.repo)?'on':''}" data-pin="${esc(g.repo)}" title="${pinned.has(g.repo)?'Unpin':'Pin to top'}">📌</button>`}${isHome ? `<button class="h pin on" title="The home repo, where tasks start. Right-click to change.">🏠</button>`
+      : homeRepo ? '' : `<button class="h pin" data-home="${esc(g.repo)}" title="Use as the home repo, where tasks start">🏠</button>`}<button class="h" data-addwt="${esc(g.repo)}" title="${isHome?'Start a task: a new worktree of this repo':'Add worktree'}">${isHome?'+ task':'+ worktree'}</button></h3>`;
     if (isHome) h += `<div class="sub" style="cursor:default">Tasks (${shown.length})</div>` + shown.map(taskRows).join('');
     if (prs.length && sub('prs', 'Pull requests', prs.length)) h += prs.map(pr =>
       `<div class="pr ${pr.wt?'':'out'} ${pr.isDraft?'draft':''} ${pr.wt&&views[pr.wt]?'wt-on':''}" data-repo="${esc(g.repo)}" data-n="${pr.number}" data-br="${esc(pr.headRefName)}" data-wt="${esc(pr.wt||'')}"
@@ -163,8 +166,8 @@ function render() {
 list.onclick = e => {
   const t = e.target;
   if (t.dataset.addwt) { e.stopPropagation(); return addWorktree(t.dataset.addwt, t); }
-  if (t.dataset.pin) { e.stopPropagation(); const r = t.dataset.pin; pinned.has(r) ? pinned.delete(r) : pinned.add(r); pref('pinnedRepos', JSON.stringify([...pinned])); return render(); }
-  if (t.dataset.home) { e.stopPropagation(); homeRepo = homeRepo === t.dataset.home ? '' : t.dataset.home; pref('homeRepo', homeRepo); return render(); }
+  if (t.dataset.pin) { e.stopPropagation(); return togglePin(t.dataset.pin); }
+  if (t.dataset.home) { e.stopPropagation(); return setHome(t.dataset.home); }
   if (t.dataset.addrepo) { e.stopPropagation(); return pickRepo(t.dataset.addrepo, t.closest('.wt')); }
   if (t.dataset.rmtask) { e.stopPropagation(); return removeTask(t.dataset.rmtask); }
   if (t.dataset.rm) { e.stopPropagation(); return removeWorktree(t.dataset.repo, t.dataset.rm, t.dataset.ext); }
@@ -174,6 +177,28 @@ list.onclick = e => {
   const pr = t.closest('.pr'); if (pr) return pr.dataset.wt ? open(pr.dataset.wt) : pr.dataset.issue ? nameBranch(pr) : checkoutPr(pr);
   const w = t.closest('.wt'); if (w) open(w.dataset.p);
 };
+const setHome = r => { homeRepo = r; pref('homeRepo', r); render(); };
+const togglePin = r => { pinned.has(r) ? pinned.delete(r) : pinned.add(r); pref('pinnedRepos', JSON.stringify([...pinned])); render(); };
+// Right-click a repo heading for a menu of its settings
+list.oncontextmenu = e => {
+  const g = e.target.closest('.grp'); if (!g || !e.target.closest('h3')) return;
+  e.preventDefault();
+  const r = g.dataset.repo, home = r === homeRepo;
+  const items = [
+    home ? ['Stop using as the home repo', () => setHome('')]
+         : [homeRepo ? 'Use as the home repo instead' : 'Use as the home repo', () => setHome(r)],
+    ...(home ? [] : [[pinned.has(r) ? 'Unpin' : 'Pin to top', () => togglePin(r)]]),
+  ];
+  menu.innerHTML = items.map(([label], i) => `<div data-i="${i}">${esc(label)}</div>`).join('');
+  menu.onclick = ev => { const i = ev.target.dataset.i; hideMenu(); if (i) items[i][1](); };
+  menu.style.display = 'block';
+  menu.style.left = Math.min(e.clientX, innerWidth - menu.offsetWidth - 4) + 'px';
+  menu.style.top = Math.min(e.clientY, innerHeight - menu.offsetHeight - 4) + 'px';
+};
+const hideMenu = () => { menu.style.display = 'none'; };
+addEventListener('mousedown', e => { if (!menu.contains(e.target)) hideMenu(); });
+addEventListener('keydown', e => { if (e.key === 'Escape') hideMenu(); });
+addEventListener('blur', hideMenu);
 // Drag a row in the Open section, or a repo heading, to reorder them.
 const DRAG = { wt: { target: '.wt[draggable]', key: el => el.dataset.p },
                repo: { target: '.grp', key: el => el.dataset.repo } };
