@@ -18,7 +18,8 @@ case $(jq -r '.hook_event_name' <<<"$input") in
 SessionStart)
   jq -n --arg c "This session is in a task: $task, a worktree of the home repo $home, on branch $branch. Code lives in other repos.
 Before you change, build or test another repo, run \`task-repo <path-to-repo>\` (it is on your PATH). It makes or reuses that repo's worktree for this task, at $task/repos/<repo-name> on branch $branch, and prints its path. Work and commit there.
-Don't make worktrees with \`git worktree add\`: they don't show up in the task. When a subagent will work in a repo, give it the path that task-repo printed." \
+Do each repo's work in a subagent, so work in different repos runs in parallel: run task-repo for each repo you need, then start one subagent per repo, all at once, and give each the path that task-repo printed for its repo. Don't run two subagents in the same repo at once, because they would share one worktree.
+Don't make worktrees with \`git worktree add\`: they don't show up in the task." \
     '{hookSpecificOutput:{hookEventName:"SessionStart",additionalContext:$c}}' ;;
 PreToolUse)
   jq -r '.tool_input.command // ""' <<<"$input" | grep -qE 'worktree[[:space:]]+add' || exit 0
