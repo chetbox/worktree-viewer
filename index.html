@@ -28,7 +28,12 @@ h3.rc{color:oklch(.78 .12 var(--h));cursor:grab}
 h3 .h{float:right;font-size:10px;padding:1px 6px;text-transform:none;display:none;margin-left:3px}h3:hover .h{display:inline}
 h3 .pin{opacity:.5}h3 .pin:hover{opacity:1}h3 .pin.on{display:inline;opacity:1;background:none}h3 .pin.on:hover{background:#444}
 #q{width:100%;box-sizing:border-box;margin-top:8px;padding:5px 8px;background:#2a2a2a;color:#ddd;border:1px solid #444;border-radius:4px;outline:none}#q:focus{border-color:#0e639c}
-#empty{margin:auto;color:#666}button{background:#333;color:#ddd;border:0;padding:4px 8px;border-radius:4px;cursor:pointer}
+#home{margin:auto;width:min(600px,90%);padding-bottom:10vh}#home h1{font-size:22px;font-weight:600;margin:0 0 6px}
+#home .p{font-size:13px;margin-bottom:16px}#home select,#home textarea{width:100%;box-sizing:border-box;padding:8px 10px;background:#2a2a2a;color:#ddd;border:1px solid #444;border-radius:6px;outline:none;font:14px -apple-system,sans-serif}
+#home select:focus,#home textarea:focus{border-color:#0e639c}#home textarea{resize:vertical;min-height:80px;display:block}
+#home .go{margin-top:8px;display:flex;justify-content:flex-end;align-items:center;gap:10px}#home .go .p{margin:0;font-size:11px}
+#home .go button{background:#0e639c;color:#fff;padding:6px 14px}#home .go button:hover{background:#1177bb}#home .go button:disabled{background:#333;color:#777;cursor:default}
+button{background:#333;color:#ddd;border:0;padding:4px 8px;border-radius:4px;cursor:pointer}
 button:hover{background:#444}
 #drag{width:5px;margin-left:-3px;flex:none;cursor:col-resize;z-index:1}#drag:hover,body.dragging #drag{background:#0e639c}
 body.dragging{cursor:col-resize;user-select:none}body.dragging webview{pointer-events:none}
@@ -43,9 +48,9 @@ body.collapsed #drag{width:14px;margin:0;cursor:pointer;background:#252526;borde
 body.collapsed #drag::after{content:'›';color:#888}body.collapsed #drag:hover::after{color:#fff}
 </style></head><body>
 <div id="side"><button id="hide" onclick="setCollapsed(true)" title="Hide sidebar">«</button><button onclick="refresh()">⟳ Refresh</button> <span id="st" class="p"></span>
-<input id="q" placeholder="Filter repos / branches / paths…" autofocus><div id="list"></div></div>
+<input id="q" placeholder="Filter repos / branches / paths…"><div id="list"></div></div>
 <div id="drag"></div><div id="menu"></div>
-<div id="main"><div id="empty">Select a worktree</div></div>
+<div id="main"><div id="home"></div></div>
 <script>
 // ---- Sidebar: drag the edge to resize, « to hide. The width and state are remembered. ----
 const pref = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch {} };
@@ -97,13 +102,13 @@ function tasks() {
 }
 
 async function refresh() {
-  const d = await api.scan(); port = d.port; last = d;
+  const first = !last, d = await api.scan(); port = d.port; last = d;
   st.textContent = d.roots.map(tilde).join(', ');
   // Close the views of worktrees deleted outside the app. Only once the folder is gone, in case a scan missed a repo.
   const listed = new Set(d.groups.flatMap(g => g.worktrees.map(w => w.path)));
   const gone = Object.keys(views).filter(p => !listed.has(p));
   if (gone.length) for (const p of await api.missing(gone)) closeView(p);
-  render();
+  render(); if (first) renderHome();
 }
 const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 // A colour for each repo, used for its tag and its heading. The CSS uses OKLCH with one lightness and one
@@ -166,7 +171,7 @@ function render() {
       h += `<div class="sub ${closed?'shut':''}" data-sub="${esc(g.repo + '\n' + kind)}">${label} (${n})</div>`;
       return !closed;
     };
-    h += `<div class="grp" data-repo="${esc(g.repo)}"><h3 class="rc" draggable="true" title="Drag to reorder repos. Right-click for more.${last.setupCommands[g.repo] ? esc('\nSetup command for new worktrees: ' + last.setupCommands[g.repo]) : ''}" style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}${isHome ? '' : `<button class="h pin ${pinned.has(g.repo)?'on':''}" data-pin="${esc(g.repo)}" title="${pinned.has(g.repo)?'Unpin':'Pin to top'}">📌</button>`}${isHome ? `<button class="h pin on" title="The home repo, where tasks start. Right-click to change.">🏠</button>`
+    h += `<div class="grp" data-repo="${esc(g.repo)}"><h3 class="rc" draggable="true" title="Drag to reorder repos. Right-click for more.${last.setupCommands[g.repo] ? esc('\nSetup command for new worktrees: ' + last.setupCommands[g.repo]) : ''}" style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}${isHome ? '' : `<button class="h pin ${pinned.has(g.repo)?'on':''}" data-pin="${esc(g.repo)}" title="${pinned.has(g.repo)?'Unpin':'Pin to top'}">📌</button>`}${isHome ? `<button class="h pin on" data-gohome="1" title="The home repo, where tasks start. Click for the home screen; right-click to change.">🏠</button>`
       : homeRepo ? '' : `<button class="h pin" data-home="${esc(g.repo)}" title="Use as the home repo, where tasks start">🏠</button>`}<button class="h" data-addwt="${esc(g.repo)}" title="${isHome?'Start a task: a new worktree of this repo':'Add worktree'}">${isHome?'+ task':'+ worktree'}</button></h3>`;
     if (isHome) h += `<div class="sub" style="cursor:default">Tasks (${shown.length})</div>` + shown.map(taskRows).join('');
     if (prs.length && sub('prs', 'Pull requests', prs.length)) h += prs.map(pr =>
@@ -187,6 +192,7 @@ list.onclick = e => {
   if (t.dataset.pin) { e.stopPropagation(); return togglePin(t.dataset.pin); }
   if (t.dataset.setuplog) { e.stopPropagation(); return setup.log(t.dataset.setuplog).then(l => { alert('The worktree setup command failed:\n\n' + l); refresh(); }); }
   if (t.dataset.home) { e.stopPropagation(); return setHome(t.dataset.home); }
+  if (t.dataset.gohome) { e.stopPropagation(); return showHome(); }
   if (t.dataset.addrepo) { e.stopPropagation(); return pickRepo(t.dataset.addrepo, t.closest('.wt')); }
   if (t.dataset.rmtask) { e.stopPropagation(); return removeTask(t.dataset.rmtask); }
   if (t.dataset.rm) { e.stopPropagation(); return removeWorktree(t.dataset.repo, t.dataset.rm, t.dataset.ext); }
@@ -196,7 +202,7 @@ list.onclick = e => {
   const pr = t.closest('.pr'); if (pr) return pr.dataset.wt ? open(pr.dataset.wt) : pr.dataset.issue ? nameBranch(pr) : checkoutPr(pr);
   const w = t.closest('.wt'); if (w) open(w.dataset.p);
 };
-const setHome = r => { homeRepo = r; pref('homeRepo', r); task.setHome(r); render(); };
+const setHome = r => { homeRepo = r; pref('homeRepo', r); task.setHome(r); render(); renderHome(); };
 const togglePin = r => { pinned.has(r) ? pinned.delete(r) : pinned.add(r); pref('pinnedRepos', JSON.stringify([...pinned])); render(); };
 // Right-click a repo heading for a menu of its settings
 list.oncontextmenu = e => {
@@ -352,8 +358,7 @@ async function checkoutPr(el) {
 }
 function closeView(p) {
   views[p]?.remove(); delete views[p]; order = order.filter(x => x !== p);
-  if (selected === p) { selected = null; empty.style.display = ''; }
-  render();
+  if (selected === p) showHome(); else render();
 }
 async function removeWorktree(repo, p, ext) {
   const pids = ext ? ext.split(',') : [];
@@ -363,6 +368,37 @@ async function removeWorktree(repo, p, ext) {
   if (!r.ok) alert('Remove failed:\n' + r.err);
   if (r.ok) closeView(p);
   refresh();
+}
+
+// ---- The home screen: shows when no worktree is open. Picks the home repo, or starts a task in it. ----
+function showHome() {
+  selected = null; home.style.display = '';
+  for (const k in views) views[k].classList.remove('on');
+  render(); home.querySelector('textarea')?.focus();
+}
+function renderHome() {
+  if (!homeRepo) {
+    const repos = last.groups.map(g => g.repo).sort((a, b) => a.split('/').pop().localeCompare(b.split('/').pop()));
+    home.innerHTML = `<h1>Select a 'Home' repo.</h1><div class="p">This is the starting point for your work across repos.</div>
+      <select><option value="">Choose a repo…</option>${repos.map(r => `<option value="${esc(r)}">${esc(r.split('/').pop())} — ${esc(tilde(r))}</option>`).join('')}</select>`;
+    home.querySelector('select').onchange = e => e.target.value && setHome(e.target.value);
+    return;
+  }
+  home.innerHTML = `<h1>What do you want to work on?</h1><div class="p">Starts a task in ${esc(homeRepo.split('/').pop())}, and sends this to Claude.</div>
+    <textarea spellcheck="false" placeholder="Describe the task…"></textarea>
+    <div class="go"><span class="p">Enter to start, Shift+Enter for a new line</span><button disabled>Start task</button></div>`;
+  const inp = home.querySelector('textarea'), btn = home.querySelector('button');
+  inp.oninput = () => { btn.disabled = !inp.value.trim(); };
+  inp.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); btn.click(); } };
+  btn.onclick = async () => {
+    const prompt = inp.value.trim(); if (!prompt || btn.disabled) return;
+    btn.disabled = inp.disabled = true; btn.textContent = 'Starting…';
+    const r = await wt.add(homeRepo, prompt);
+    btn.textContent = 'Start task'; inp.disabled = false;
+    if (!r.ok) { btn.disabled = false; alert('git worktree add failed:\n' + r.err); return inp.focus(); }
+    inp.value = ''; await refresh(); open(r.path);
+  };
+  if (!selected) inp.focus();
 }
 
 // VS Code web keeps user settings in the browser's IndexedDB; force a few defaults there.
@@ -392,7 +428,7 @@ function seedSettings(v) {
 }
 
 function open(p) {
-  selected = p; empty.style.display = 'none';
+  selected = p; home.style.display = 'none';
   if (!views[p]) { // one webview per worktree so switching is instant
     const v = document.createElement('webview');
     v.setAttribute('allowpopups', ''); // links call window.open; main.js sends them to the default browser

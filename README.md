@@ -78,7 +78,9 @@ The command runs in the background with `bash -l`, in the new worktree's folder.
 
 ## Tasks across several repos: the home repo
 
-For work that spans several repos, start every task from one "home" repo. Hover over a repo's heading and click 🏠 to make it the home repo. (Once there is a home repo, the 🏠 button no longer shows on other repos: right-click a repo's heading to change the home repo, or to pin it.) It moves to the top of the sidebar, and its **+ task** button starts a task: a new worktree of the home repo on a randomly named branch.
+For work that spans several repos, start every task from one "home" repo. When no worktree is open, the app shows its home screen. Pick the home repo there, or hover over a repo's heading and click 🏠. (Once there is a home repo, the 🏠 button no longer shows on other repos: right-click a repo's heading to change the home repo, or to pin it.) It moves to the top of the sidebar, and its **+ task** button starts a task: a new worktree of the home repo on a randomly named branch.
+
+Once there is a home repo, the home screen asks what you want to work on. Type it and press Enter (Shift+Enter for a new line) to start a task: a new worktree, as with **+ task**, whose Claude Code tab starts a session and sends what you typed. Click the home repo's 🏠 to get back to the home screen.
 
 A task keeps worktrees of the other repos it needs inside its own `repos/` folder, on a branch named after the task:
 

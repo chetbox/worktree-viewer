@@ -5,7 +5,7 @@ contextBridge.exposeInMainWorld('api', {
   missing: paths => ipcRenderer.invoke('missing', paths),
 });
 contextBridge.exposeInMainWorld('wt', {
-  add: repo => ipcRenderer.invoke('wt:add', repo),
+  add: (repo, prompt) => ipcRenderer.invoke('wt:add', repo, prompt),
   pr: (repo, n, branch) => ipcRenderer.invoke('wt:pr', repo, n, branch),
   issue: (repo, n, branch) => ipcRenderer.invoke('wt:issue', repo, n, branch),
   remove: (repo, p, pids, force) => ipcRenderer.invoke('wt:remove', repo, p, pids, force),

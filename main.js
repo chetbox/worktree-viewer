@@ -179,14 +179,23 @@ const NOUN = ['otter','badger','falcon','panda','heron','walrus','fox','koala','
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const git = (args) => new Promise(r => execFile('git', args, (e, out, err) => r({ ok: !e, out, err: err || (e && e.message) })));
 
-ipcMain.handle('wt:add', async (_, repo) => {
+// With a prompt (a task started from the home screen), the Claude Code tab that opens in the worktree sends it.
+ipcMain.handle('wt:add', async (_, repo, prompt) => {
   let name, dir;
   do { name = `${pick(ADJ)}-${pick(NOUN)}`; dir = path.join(path.dirname(repo), path.basename(repo) + '-worktrees', name); }
   while (fs.existsSync(dir));
   const r = await git(['-C', repo, 'worktree', 'add', '-b', name, dir]);
-  if (r.ok) runSetup(repo, dir);
-  return r.ok ? { ok: true, path: dir } : r;
+  if (!r.ok) return r;
+  if (prompt) leavePrompt(dir, prompt);
+  runSetup(repo, dir);
+  return { ok: true, path: dir };
 });
+// vscode-ext/extension.js reads the prompt from here when VS Code opens the folder, and removes it.
+function leavePrompt(dir, prompt) {
+  const prompts = path.join(DATA, 'task-prompts');
+  fs.mkdirSync(prompts, { recursive: true });
+  fs.writeFileSync(path.join(prompts, dir.replace(/[^a-zA-Z0-9]/g, '-') + '.txt'), prompt);
+}
 
 // Check out a PR's branch as a new worktree (one worktree per branch).
 ipcMain.handle('wt:pr', async (_, repo, number, branch) => {
