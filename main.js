@@ -61,6 +61,7 @@ ipcMain.handle('scan', async () => {
     if (!wts.length) continue;
     wts.forEach((w, i) => w.main = i === 0);
     for (const w of wts) w.claude = ext.filter(s => s.cwd === w.path || s.cwd.startsWith(w.path + '/')).map(s => s.pid);
+    for (const w of wts) if (!w.main) w.title = sessionTitle(w.path);
     const gh = ghFor(repo), wtFor = br => wts.find(w => w.branch === br)?.path;
     const prs = gh.prs.map(pr => ({ ...pr, wt: wtFor(pr.headRefName) }));
     groups.push({ repo, worktrees: wts, prs, issues: gh.issues }); // the page finds each issue's worktree
@@ -71,6 +72,38 @@ ipcMain.handle('scan', async () => {
   return { roots: ROOTS, home: os.homedir(), groups, orphans: ext.filter(s => !matched.has(s.pid)), port: PORT,
     setupCommands: readSetup(), setups: Object.fromEntries(setups) };
 });
+
+// ---- Worktree titles: the title Claude Code gave the latest session started in the worktree ----
+// Claude Code keeps each session's transcript in ~/.claude/projects/<cwd, with each non-alphanumeric character as "-">/<id>.jsonl,
+// and adds an {"type":"ai-title","aiTitle":…} line to it whenever it titles the session.
+// Transcripts can be tens of MB, so each is read once, then only its new lines.
+const PROJECTS = path.join(os.homedir(), '.claude/projects');
+const transcripts = new Map(); // transcript path -> { read: bytes read so far, title }
+function sessionTitle(wtPath) {
+  const dir = path.join(PROJECTS, wtPath.replace(/[^a-zA-Z0-9]/g, '-'));
+  let files; try { files = fs.readdirSync(dir).filter(f => f.endsWith('.jsonl')).map(f => path.join(dir, f)); } catch { return; }
+  const stats = files.map(f => { try { return [f, fs.statSync(f)]; } catch { return null; } }).filter(Boolean)
+    .sort((a, b) => b[1].mtimeMs - a[1].mtimeMs).slice(0, 10); // newest first; older sessions rarely matter
+  for (const [f, st] of stats) {
+    let t = transcripts.get(f);
+    if (!t || st.size < t.read) transcripts.set(f, t = { read: 0 }); // new, or rewritten
+    if (st.size > t.read) readTitles(f, t, st.size);
+    if (t.title) return t.title;
+  }
+}
+// Read whole lines from t.read up to size, keeping the last title found.
+function readTitles(file, t, size) {
+  let fd; try { fd = fs.openSync(file, 'r'); } catch { return; }
+  try {
+    const buf = Buffer.alloc(size - t.read);
+    fs.readSync(fd, buf, 0, buf.length, t.read);
+    const end = buf.lastIndexOf(10); // the last line may be half written: leave it for next time
+    if (end < 0) return;
+    for (const line of buf.subarray(0, end).toString('utf8').split('\n'))
+      if (line.includes('"ai-title"')) try { const j = JSON.parse(line); if (j.type === 'ai-title' && j.aiTitle) t.title = j.aiTitle; } catch {}
+    t.read += end + 1;
+  } finally { fs.closeSync(fd); }
+}
 
 // ---- Open GitHub PRs and issues (cached; refreshed in the background, at most once a minute per repo) ----
 const ghCache = new Map();

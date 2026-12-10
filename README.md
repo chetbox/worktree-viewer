@@ -66,6 +66,10 @@ New worktrees are created next to the repo, in a `<repo>-worktrees` folder:
 ~/Code/my-app-worktrees/fix-login-bug
 ```
 
+## Worktree names
+
+Each worktree (except a repo's main checkout) is named after the title Claude Code gave the latest session started in it. Before that, it shows its branch. To name a worktree yourself, right-click it and choose **Rename…**; save an empty name, or choose **Use the automatic name**, to go back. Names only change what the sidebar shows: branches and folders stay as they are.
+
 ## Setting up new worktrees
 
 To run a command in each new worktree of a repo, such as `npm install`, right-click the repo's heading and choose **Set worktree setup command…**. Press Enter to save; save an empty box to remove the command.

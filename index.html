@@ -110,19 +110,22 @@ const tilde = p => last.home && (p === last.home || p.startsWith(last.home + '/'
 // "setting up…" while a new worktree's setup command runs; "setup failed" (click for the log) if it failed
 const setupBadge = p => { const s = last.setups[p]; return !s ? '' : s.state === 'running' ? '<span class="su">setting up…</span>'
   : `<span class="su bad" data-setuplog="${esc(p)}" title="Show the setup log">setup failed</span>`; };
+// A worktree's name: the one you gave it, or else the title of its latest Claude session. Names you give are remembered.
+const names = JSON.parse(pref('wtNames') || '{}');
+function label(w) { return names[w.path] || w.title || ''; }
 function wtRow(g, w, active) {
   const n = w.claude.length;
   return `<div ${active?'draggable="true"':''} class="wt ${active?'':'idle'} ${n?'cl':''} ${w.path===selected?'sel':''}" data-p="${esc(w.path)}" title="${n?`Claude running (PIDs ${w.claude.join(', ')})`:''}">
     <div class="acts">${active ? `<button data-close="${esc(w.path)}" title="Close VS Code session">✕</button>` : ''}
     ${w.main ? '' : `<button data-rm="${esc(w.path)}" data-repo="${esc(g.repo)}" data-ext="${w.claude.join(',')}" title="Remove worktree">🗑</button>`}</div>
-    <div class="b">${active?`<span class="rt" style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}</span>`:''}${esc(w.branch||'?')}${setupBadge(w.path)}</div>
-    <div class="p">${esc(tilde(w.path))}</div></div>`;
+    <div class="b">${active?`<span class="rt" style="--h:${hue(g.repo)}">${esc(g.repo.split('/').pop())}</span>`:''}${esc(label(w)||w.branch||'?')}${setupBadge(w.path)}</div>
+    <div class="p">${label(w) ? esc(w.branch||'?') + ' · ' : ''}${esc(tilde(w.path))}</div></div>`;
 }
 // A task, then the worktrees of the repos it works on, indented under it
 function taskRows({ g, w, kids }) {
-  const row = (rg, x, label, acts, cls) => `<div class="wt ${cls} ${views[x.path]?'':'idle'} ${x.claude.length?'cl':''} ${x.path===selected?'sel':''}" data-p="${esc(x.path)}" title="${x.claude.length?`Claude running (PIDs ${x.claude.join(', ')})`:''}">
-    <div class="acts">${acts}</div><div class="b">${label}${setupBadge(x.path)}</div><div class="p">${esc(tilde(x.path))}</div></div>`;
-  return row(g, w, esc(w.branch || '?'),
+  const row = (rg, x, text, acts, cls) => `<div class="wt ${cls} ${views[x.path]?'':'idle'} ${x.claude.length?'cl':''} ${x.path===selected?'sel':''}" data-p="${esc(x.path)}" title="${x.claude.length?`Claude running (PIDs ${x.claude.join(', ')})`:''}">
+    <div class="acts">${acts}</div><div class="b">${text}${setupBadge(x.path)}</div><div class="p">${x === w && label(w) ? esc(w.branch || '?') + ' · ' : ''}${esc(tilde(x.path))}</div></div>`;
+  return row(g, w, esc(label(w) || w.branch || '?'),
       `<button data-addrepo="${esc(w.path)}" title="Add a repo to this task">+ repo</button><button data-rmtask="${esc(w.path)}" title="Remove the task and its repos' worktrees">🗑</button>`, 'task') +
     kids.map(([kg, x]) => row(kg, x, `<span class="rt" style="--h:${hue(kg.repo)}">${esc(kg.repo.split('/').pop())}</span>${esc(x.branch || '?')}`,
       `<button data-rm="${esc(x.path)}" data-repo="${esc(kg.repo)}" data-ext="${x.claude.join(',')}" title="Remove this repo's worktree">🗑</button>`, 'child')).join('');
@@ -132,19 +135,19 @@ function render() {
   const terms = q.value.toLowerCase().split(/\s+/).filter(Boolean);
   const m = (...xs) => { const hay = xs.join(' ').toLowerCase(); return terms.every(t => hay.includes(t)); };
   let h = '';
-  const active = last.groups.flatMap(g => g.worktrees.filter(w => views[w.path] && m(g.repo, w.branch, w.path)).map(w => [g, w]));
+  const active = last.groups.flatMap(g => g.worktrees.filter(w => views[w.path] && m(g.repo, w.branch, w.path, label(w))).map(w => [g, w]));
   active.sort((a, b) => order.indexOf(a[1].path) - order.indexOf(b[1].path));
   if (active.length) h += `<h3>Open</h3>` + active.map(([g, w]) => wtRow(g, w, true)).join('');
   const ts = tasks(), inTask = new Set(ts.flatMap(t => t.kids.map(([, x]) => x.path)));
   for (const g of sortedGroups()) {
     const isHome = g.repo === homeRepo;
-    const shown = isHome ? ts.filter(t => [[g, t.w], ...t.kids].some(([kg, x]) => m(kg.repo, x.branch, x.path))) : [];
+    const shown = isHome ? ts.filter(t => [[g, t.w], ...t.kids].some(([kg, x]) => m(kg.repo, x.branch, x.path, label(x)))) : [];
     const prs = (g.prs || []).filter(pr => m(g.repo, pr.number, pr.title, pr.headRefName, pr.author));
     const issues = (g.issues || []).filter(i => m(g.repo, i.number, i.title, i.branch)).map(i => {
       const br = issueBr[g.repo + '#' + i.number] || i.branch;
       return { ...i, br, wt: g.worktrees.find(w => w.branch === br)?.path };
     });
-    const idle = g.worktrees.filter(w => !views[w.path] && !inTask.has(w.path) && !(isHome && !w.main) && m(g.repo, w.branch, w.path));
+    const idle = g.worktrees.filter(w => !views[w.path] && !inTask.has(w.path) && !(isHome && !w.main) && m(g.repo, w.branch, w.path, label(w)));
     if (!prs.length && !issues.length && !idle.length && !shown.length && !isHome) continue;
     // A sub-section heading toggles its rows. While you filter, all matching rows show.
     const sub = (kind, label, n) => {
@@ -186,8 +189,10 @@ const setHome = r => { homeRepo = r; pref('homeRepo', r); render(); };
 const togglePin = r => { pinned.has(r) ? pinned.delete(r) : pinned.add(r); pref('pinnedRepos', JSON.stringify([...pinned])); render(); };
 // Right-click a repo heading for a menu of its settings
 list.oncontextmenu = e => {
+  const row = e.target.closest('.wt');
+  if (row && !row.classList.contains('child')) return showMenu(e, [['Rename…', () => rename(row)],
+    ...(names[row.dataset.p] ? [['Use the automatic name', () => setName(row.dataset.p, '')]] : [])]);
   const g = e.target.closest('.grp'); if (!g || !e.target.closest('h3')) return;
-  e.preventDefault();
   const r = g.dataset.repo, home = r === homeRepo;
   const items = [
     home ? ['Stop using as the home repo', () => setHome('')]
@@ -195,12 +200,32 @@ list.oncontextmenu = e => {
     ...(home ? [] : [[pinned.has(r) ? 'Unpin' : 'Pin to top', () => togglePin(r)]]),
     [last.setupCommands[r] ? 'Edit worktree setup command…' : 'Set worktree setup command…', () => editSetup(g)],
   ];
-  menu.innerHTML = items.map(([label], i) => `<div data-i="${i}">${esc(label)}</div>`).join('');
+  showMenu(e, items);
+};
+function showMenu(e, items) {
+  e.preventDefault();
+  menu.innerHTML = items.map(([text], i) => `<div data-i="${i}">${esc(text)}</div>`).join('');
   menu.onclick = ev => { const i = ev.target.dataset.i; hideMenu(); if (i) items[i][1](); };
   menu.style.display = 'block';
   menu.style.left = Math.min(e.clientX, innerWidth - menu.offsetWidth - 4) + 'px';
   menu.style.top = Math.min(e.clientY, innerHeight - menu.offsetHeight - 4) + 'px';
-};
+}
+const setName = (p, name) => { if (name) names[p] = name; else delete names[p]; pref('wtNames', JSON.stringify(names)); render(); };
+// Show a box in place of the worktree's name. Enter saves (empty goes back to the automatic name); Escape or clicking away cancels.
+function rename(row) {
+  if (naming) return; naming = true;
+  const p = row.dataset.p, w = last.groups.flatMap(g => g.worktrees).find(w => w.path === p);
+  const b = row.querySelector('.b');
+  b.innerHTML = `<input class="nm" spellcheck="false" placeholder="${esc(w?.title || w?.branch || '')}" value="${esc(names[p] || '')}" title="Name (Enter to save, empty for the automatic name, Esc to cancel)">`;
+  const inp = b.querySelector('.nm'); inp.focus(); inp.select();
+  const cancel = () => { if (naming) { naming = false; render(); } };
+  inp.onclick = e => e.stopPropagation();
+  inp.onblur = cancel;
+  inp.onkeydown = e => {
+    if (e.key === 'Escape') return cancel();
+    if (e.key === 'Enter') { naming = false; setName(p, inp.value.trim()); }
+  };
+}
 // Show a box under the repo heading to edit the command that runs in each new worktree. Enter saves (empty removes it).
 function editSetup(grp) {
   if (naming) return; naming = true;
