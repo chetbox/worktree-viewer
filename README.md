@@ -66,6 +66,16 @@ New worktrees are created next to the repo, in a `<repo>-worktrees` folder:
 ~/Code/my-app-worktrees/fix-login-bug
 ```
 
+## Worktree names
+
+Each worktree is named after the latest Claude session started in it: the name you gave it with `/rename`, or else the title Claude Code gave it. With no session, it shows its branch. To name a worktree yourself, right-click it and choose **Rename…**; save an empty name, or choose **Use the automatic name**, to go back. Names only change what the sidebar shows: branches and folders stay as they are.
+
+## Setting up new worktrees
+
+To run a command in each new worktree of a repo, such as `npm install`, right-click the repo's heading and choose **Set worktree setup command…**. Press Enter to save; save an empty box to remove the command.
+
+The command runs in the background with `bash -l`, in the new worktree's folder. The worktree shows "setting up…" while it runs. If it fails, the worktree shows "setup failed": click that to see the end of the log. `task-repo` also runs the command, in the foreground. The commands are saved in `setup-commands.json` in this folder.
+
 ## Tasks across several repos: the home repo
 
 For work that spans several repos, start every task from one "home" repo. Hover over a repo's heading and click 🏠 to make it the home repo. (Once there is a home repo, the 🏠 button no longer shows on other repos: right-click a repo's heading to change the home repo, or to pin it.) It moves to the top of the sidebar, and its **+ task** button starts a task: a new worktree of the home repo on a randomly named branch.

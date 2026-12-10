@@ -1,7 +1,8 @@
 #!/bin/bash
 # Usage: task-repo <path-to-repo>
 # Run from inside a task (a worktree of the home repo). Adds a worktree of the repo at <task>/repos/<repo-name>,
-# on a branch named after the task's branch, and prints its path. If that worktree already exists, prints its path.
+# on a branch named after the task's branch, runs the repo's worktree setup command there, and prints its path.
+# If that worktree already exists, prints its path. Exits with 3 if the worktree was made but its setup failed.
 set -euo pipefail
 [ $# -eq 1 ] || { echo "usage: task-repo <path-to-repo>" >&2; exit 2; }
 
@@ -38,5 +39,15 @@ else
     base=$(git -C "$repo" rev-parse --abbrev-ref origin/HEAD 2>/dev/null) || base=HEAD
   fi
   git -C "$repo" worktree add --no-track -b "$branch" "$dest" "$base" >&2
+fi
+
+# Run the repo's worktree setup command, if it has one (set in the app: right-click the repo's heading)
+setup=$(jq -r --arg r "$repo" '.[$r] // empty' "$(dirname "$0")/../setup-commands.json" 2>/dev/null || true)
+if [ -n "$setup" ]; then
+  echo "task-repo: running the setup command: $setup" >&2
+  if ! (cd "$dest" && bash -lc "$setup") </dev/null >&2; then
+    echo "task-repo: the setup command failed. The worktree is at $dest" >&2
+    echo "$dest"; exit 3
+  fi
 fi
 echo "$dest"
