@@ -2,7 +2,7 @@
 
 A macOS desktop app for juggling git worktrees and the Claude Code sessions running in them.
 
-It scans your code folders for git repos and lists every worktree and open pull request. Click one to open it in an embedded VS Code with the Claude Code extension.
+It scans your code folders for git repos and lists every worktree and open pull request. Click one to open it in an embedded VS Code with the Claude Code extension. A Claude Code tab opens with it, unless one is already open.
 
 - See which worktrees have a `claude` process running in them.
 - Create a worktree on a new, randomly named branch with one click.
@@ -28,7 +28,7 @@ npm install
 npm start
 ```
 
-The first launch takes a while. `code serve-web` downloads the VS Code server, and then the app installs the Claude Code extension into `vscode-data/` in this folder.
+The first launch takes a while. `code serve-web` downloads the VS Code server, and then the app installs the Claude Code extension into `vscode-data/` in this folder. It also installs a small extension of its own, from `vscode-ext/`, that opens the Claude Code tab.
 
 ### Choosing which folders to scan
 

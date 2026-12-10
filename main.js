@@ -1,5 +1,5 @@
 const { app, BrowserWindow, ipcMain, nativeTheme } = require('electron');
-const { execFile, spawn } = require('child_process');
+const { execFile, execFileSync, spawn } = require('child_process');
 const fs = require('fs'), path = require('path'), os = require('os'), http = require('http');
 
 const PORT = 8765;
@@ -154,17 +154,40 @@ ipcMain.handle('wt:remove', async (_, repo, wtPath, extPids, force) => {
   return r;
 });
 
-// Install the Claude Code extension into the embedded VS Code server if missing
+// Install the Claude Code extension, and ours that opens a Claude Code tab (vscode-ext/), into the embedded VS Code server if missing
 const DATA = path.join(__dirname, 'vscode-data');
 function ensureExtension() {
   const extDir = path.join(DATA, 'extensions');
-  if (fs.existsSync(extDir) && fs.readdirSync(extDir).some(n => n.startsWith('anthropic.claude-code'))) return;
+  const have = id => fs.existsSync(extDir) && fs.readdirSync(extDir).some(n => n.startsWith(id));
+  const ours = JSON.parse(fs.readFileSync(path.join(__dirname, 'vscode-ext/package.json'), 'utf8'));
+  const install = [have('anthropic.claude-code') ? null : 'anthropic.claude-code',
+    have(`${ours.publisher}.${ours.name}-${ours.version}`) ? null : buildVsix(ours)].filter(Boolean);
+  if (!install.length) return;
   const base = path.join(os.homedir(), '.vscode/cli/serve-web');
   let dirs = []; try { dirs = fs.readdirSync(base).filter(d => fs.existsSync(path.join(base, d, 'bin/code-server'))); } catch {}
   if (!dirs.length) return setTimeout(ensureExtension, 5000); // server still downloading
   const bin = path.join(base, dirs.sort((a, b) => fs.statSync(path.join(base, b)).mtimeMs - fs.statSync(path.join(base, a)).mtimeMs)[0], 'bin/code-server');
-  execFile(bin, ['--server-data-dir', DATA, '--extensions-dir', extDir, '--install-extension', 'anthropic.claude-code'], { env: childEnv() },
-    (e, out, err) => console.log('claude-code extension install:', e ? err : 'ok'));
+  execFile(bin, ['--server-data-dir', DATA, '--extensions-dir', extDir, ...install.flatMap(x => ['--install-extension', x])], { env: childEnv() },
+    (e, out, err) => console.log('extension install:', install.map(x => path.basename(x)).join(', '), e ? err : 'ok'));
+}
+// Package vscode-ext/ as a VSIX (a zip with a manifest), which is the only local form the server installs. Returns its path.
+function buildVsix(pkg) {
+  const dir = path.join(DATA, 'vsix'), out = path.join(DATA, `${pkg.name}.vsix`);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.cpSync(path.join(__dirname, 'vscode-ext'), path.join(dir, 'extension'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '[Content_Types].xml'), `<?xml version="1.0" encoding="utf-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension=".json" ContentType="application/json"/><Default Extension=".js" ContentType="application/javascript"/><Default Extension=".vsixmanifest" ContentType="text/xml"/></Types>`);
+  fs.writeFileSync(path.join(dir, 'extension.vsixmanifest'), `<?xml version="1.0" encoding="utf-8"?>
+<PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
+  <Metadata><Identity Language="en-US" Id="${pkg.name}" Version="${pkg.version}" Publisher="${pkg.publisher}"/><DisplayName>${pkg.displayName}</DisplayName><Description>${pkg.description}</Description></Metadata>
+  <Installation><InstallationTarget Id="Microsoft.VisualStudio.Code"/></Installation>
+  <Dependencies/>
+  <Assets><Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/></Assets>
+</PackageManifest>`);
+  fs.rmSync(out, { force: true });
+  execFileSync('zip', ['-qrX', out, '.'], { cwd: dir });
+  fs.rmSync(dir, { recursive: true });
+  return out;
 }
 
 // Env for the embedded VS Code server (and so its terminals/extensions): drop vars leaked
