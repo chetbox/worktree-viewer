@@ -9,3 +9,7 @@ contextBridge.exposeInMainWorld('wt', {
   issue: (repo, n, branch) => ipcRenderer.invoke('wt:issue', repo, n, branch),
   remove: (repo, p, pids, force) => ipcRenderer.invoke('wt:remove', repo, p, pids, force),
 });
+contextBridge.exposeInMainWorld('task', {
+  addRepo: (task, repo) => ipcRenderer.invoke('task:repo', task, repo),
+  remove: (home, task, repos, pids, force) => ipcRenderer.invoke('task:remove', home, task, repos, pids, force),
+});

@@ -1,0 +1,39 @@
+#!/bin/bash
+# Usage: task-repo <path-to-repo>
+# Run from inside a task (a worktree of the home repo). Adds a worktree of the repo at <task>/repos/<repo-name>,
+# on a branch named after the task's branch, and prints its path. If that worktree already exists, prints its path.
+set -euo pipefail
+[ $# -eq 1 ] || { echo "usage: task-repo <path-to-repo>" >&2; exit 2; }
+
+src=${1/#\~/$HOME}
+[ -d "$src" ] || { echo "task-repo: no such folder: $src" >&2; exit 1; }
+# The repo's main checkout, even if we were given one of its worktrees
+repo=$(dirname "$(git -C "$src" rev-parse --path-format=absolute --git-common-dir)")
+
+task=$(git rev-parse --show-toplevel)
+task=${task%/repos/*} # run from inside one of the task's repos
+branch=$(git -C "$task" branch --show-current)
+[ -n "$branch" ] || { echo "task-repo: the task at $task is not on a branch" >&2; exit 1; }
+[ "$repo" != "$(dirname "$(git -C "$task" rev-parse --path-format=absolute --git-common-dir)")" ] ||
+  { echo "task-repo: $repo is the home repo" >&2; exit 1; }
+
+dest="$task/repos/$(basename "$repo")"
+if [ -e "$dest" ]; then echo "$dest"; exit 0; fi
+
+# Keep repos/ out of the home repo's git status. info/exclude is shared by all the home repo's worktrees.
+excl="$(git -C "$task" rev-parse --path-format=absolute --git-common-dir)/info/exclude"
+mkdir -p "$(dirname "$excl")"
+grep -qxF '/repos/' "$excl" 2>/dev/null || echo '/repos/' >>"$excl"
+
+if git -C "$repo" show-ref --verify --quiet "refs/heads/$branch"; then
+  git -C "$repo" worktree add "$dest" "$branch" >&2
+else
+  # Start the branch from the remote's default branch, if there is one
+  base=HEAD
+  if git -C "$repo" remote get-url origin >/dev/null 2>&1; then
+    git -C "$repo" fetch --quiet origin >&2 || echo "task-repo: fetch failed; using the latest local commits" >&2
+    base=$(git -C "$repo" rev-parse --abbrev-ref origin/HEAD 2>/dev/null) || base=HEAD
+  fi
+  git -C "$repo" worktree add --no-track -b "$branch" "$dest" "$base" >&2
+fi
+echo "$dest"

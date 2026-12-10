@@ -154,6 +154,24 @@ ipcMain.handle('wt:remove', async (_, repo, wtPath, extPids, force) => {
   return r;
 });
 
+// ---- Tasks: worktrees of the home repo. Each task holds worktrees of other repos in its repos/ folder. ----
+// Add a repo to a task, the same way Claude does it from inside the task.
+ipcMain.handle('task:repo', (_, task, repo) => new Promise(res =>
+  execFile(path.join(__dirname, 'bin/task-repo'), [repo], { cwd: task },
+    (e, out, err) => res(e ? { ok: false, err: err || e.message } : { ok: true, path: out.trim() }))));
+
+// Remove a task: stop its Claude sessions, remove its repos' worktrees, then the task's own worktree. Branches are kept.
+// Stops at the first worktree that git won't remove, so the task is never left without the worktrees it lists.
+ipcMain.handle('task:remove', async (_, home, task, repos, pids, force) => {
+  for (const pid of pids || []) { try { process.kill(+pid, 'SIGTERM'); } catch {} }
+  for (const r of [...repos, { repo: home, path: task }]) {
+    if (!fs.existsSync(r.path)) { await git(['-C', r.repo, 'worktree', 'prune']); continue; } // removed by an earlier attempt
+    const res = await git(['-C', r.repo, 'worktree', 'remove', ...(force ? ['--force'] : []), r.path]);
+    if (!res.ok) return { ok: false, path: r.path, err: res.err };
+  }
+  return { ok: true };
+});
+
 // Install the Claude Code extension, and ours that opens a Claude Code tab (vscode-ext/), into the embedded VS Code server if missing
 const DATA = path.join(__dirname, 'vscode-data');
 function ensureExtension() {
