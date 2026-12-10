@@ -52,22 +52,33 @@ async function claudeSessions() {
 
 // The name of the latest Claude session started in a folder: its /rename name, else the title Claude gave it.
 // Claude keeps each folder's sessions in ~/.claude/projects/<the path, with every other character as '-'>/<id>.jsonl.
-const titleCache = new Map(); // session file -> { mtimeMs, title }
+// Transcripts can be tens of MB, so each is read once, then only its new lines.
+const transcripts = new Map(); // transcript path -> { read: bytes read so far, custom, ai }
 function sessionTitle(dir) {
   const proj = path.join(os.homedir(), '.claude/projects', dir.replace(/[^a-zA-Z0-9]/g, '-'));
   let files; try { files = fs.readdirSync(proj).filter(f => f.endsWith('.jsonl')); } catch { return undefined; }
-  const latest = files.map(f => { const p = path.join(proj, f); return { p, mtimeMs: fs.statSync(p).mtimeMs }; })
-    .sort((a, b) => b.mtimeMs - a.mtimeMs)[0];
+  const latest = files.map(f => { try { const p = path.join(proj, f); return { p, st: fs.statSync(p) }; } catch { return null; } })
+    .filter(Boolean).sort((a, b) => b.st.mtimeMs - a.st.mtimeMs)[0];
   if (!latest) return undefined;
-  const c = titleCache.get(latest.p);
-  if (c && c.mtimeMs === latest.mtimeMs) return c.title;
-  let custom, ai;
-  for (const l of fs.readFileSync(latest.p, 'utf8').split('\n')) {
-    if (!l.includes('-title"')) continue;
-    try { const o = JSON.parse(l); if (o.type === 'custom-title') custom = o.customTitle; else if (o.type === 'ai-title') ai = o.aiTitle; } catch {}
-  }
-  titleCache.set(latest.p, { mtimeMs: latest.mtimeMs, title: custom || ai });
-  return custom || ai;
+  let t = transcripts.get(latest.p);
+  if (!t || latest.st.size < t.read) transcripts.set(latest.p, t = { read: 0 }); // new, or rewritten
+  if (latest.st.size > t.read) readTitles(latest.p, t, latest.st.size);
+  return t.custom || t.ai;
+}
+// Read whole lines from t.read up to size, keeping the last titles found.
+function readTitles(file, t, size) {
+  let fd; try { fd = fs.openSync(file, 'r'); } catch { return; }
+  try {
+    const buf = Buffer.alloc(size - t.read);
+    fs.readSync(fd, buf, 0, buf.length, t.read);
+    const end = buf.lastIndexOf(10); // the last line may be half written: leave it for next time
+    if (end < 0) return;
+    for (const l of buf.subarray(0, end).toString('utf8').split('\n')) {
+      if (!l.includes('-title"')) continue;
+      try { const o = JSON.parse(l); if (o.type === 'custom-title') t.custom = o.customTitle; else if (o.type === 'ai-title') t.ai = o.aiTitle; } catch {}
+    }
+    t.read += end + 1;
+  } finally { fs.closeSync(fd); }
 }
 
 ipcMain.on('app-dir', e => { e.returnValue = __dirname; });
@@ -91,7 +102,8 @@ ipcMain.handle('scan', async () => {
   groups.sort((a, b) => b.worktrees.some(w => w.claude.length) - a.worktrees.some(w => w.claude.length));
   // Claude sessions not matched to any listed worktree
   const matched = new Set(groups.flatMap(g => g.worktrees.flatMap(w => w.claude)));
-  return { roots: ROOTS, home: os.homedir(), groups, orphans: ext.filter(s => !matched.has(s.pid)), port: PORT };
+  return { roots: ROOTS, home: os.homedir(), groups, orphans: ext.filter(s => !matched.has(s.pid)), port: PORT,
+    setupCommands: readSetup(), setups: Object.fromEntries(setups) };
 });
 
 // ---- Open GitHub PRs and issues (cached; refreshed in the background, at most once a minute per repo) ----
@@ -126,6 +138,37 @@ function ghFor(repo) {
   return c;
 }
 
+// ---- Worktree setup commands: one per repo, run in each new worktree of it ----
+// Kept in the app folder so the dev copy and bin/task-repo use the same commands.
+const SETUP_FILE = path.join(__dirname, 'setup-commands.json');
+const readSetup = () => { try { return JSON.parse(fs.readFileSync(SETUP_FILE, 'utf8')); } catch { return {}; } };
+ipcMain.handle('setup:set', (_, repo, cmd) => {
+  const all = readSetup();
+  if (cmd) all[repo] = cmd; else delete all[repo];
+  fs.writeFileSync(SETUP_FILE, JSON.stringify(all, null, 2) + '\n');
+});
+// Setups that are running or failed, by worktree path. A setup that succeeds is dropped.
+const setups = new Map();
+function runSetup(repo, dir) {
+  const cmd = readSetup()[repo]; if (!cmd) return;
+  const logs = path.join(app.getPath('userData'), 'setup-logs');
+  fs.mkdirSync(logs, { recursive: true });
+  const log = path.join(logs, `${path.basename(repo)}-${path.basename(dir)}-${Date.now()}.log`);
+  const fd = fs.openSync(log, 'a');
+  fs.writeSync(fd, `$ ${cmd}\n`);
+  setups.set(dir, { state: 'running', log });
+  const p = spawn('bash', ['-lc', cmd], { cwd: dir, stdio: ['ignore', fd, fd], env: childEnv() });
+  fs.closeSync(fd);
+  const done = code => code === 0 ? setups.delete(dir) : setups.set(dir, { state: 'failed', log, code });
+  p.on('exit', done); p.on('error', () => done(-1));
+}
+// The end of a failed setup's log. Reading it dismisses the failure.
+ipcMain.handle('setup:log', (_, dir) => {
+  const s = setups.get(dir); if (!s) return '';
+  if (s.state === 'failed') setups.delete(dir);
+  try { return fs.readFileSync(s.log, 'utf8').slice(-4000) + `\n\n(full log: ${s.log})`; } catch { return s.log; }
+});
+
 // ---- Worktree add/remove ----
 const ADJ = ['happy','brave','calm','eager','fuzzy','gentle','jolly','lucky','mellow','nimble','plucky','quiet','sunny','swift','witty','zesty','cosy','bright','bouncy','merry'];
 const NOUN = ['otter','badger','falcon','panda','heron','walrus','fox','koala','lemur','puffin','gecko','marmot','beaver','robin','tapir','yak','newt','owl','seal','wombat'];
@@ -137,6 +180,7 @@ ipcMain.handle('wt:add', async (_, repo) => {
   do { name = `${pick(ADJ)}-${pick(NOUN)}`; dir = path.join(path.dirname(repo), path.basename(repo) + '-worktrees', name); }
   while (fs.existsSync(dir));
   const r = await git(['-C', repo, 'worktree', 'add', '-b', name, dir]);
+  if (r.ok) runSetup(repo, dir);
   return r.ok ? { ok: true, path: dir } : r;
 });
 
@@ -150,6 +194,7 @@ ipcMain.handle('wt:pr', async (_, repo, number, branch) => {
   const c = await new Promise(res => execFile('gh', ['pr', 'checkout', String(number)], { cwd: dir },
     (e, out, err) => res({ ok: !e, err: err || (e && e.message) })));
   if (!c.ok) { await git(['-C', repo, 'worktree', 'remove', '--force', dir]); return c; }
+  runSetup(repo, dir);
   return { ok: true, path: dir };
 });
 
@@ -167,7 +212,7 @@ ipcMain.handle('wt:issue', async (_, repo, number, branch) => {
   const f = await git(['-C', repo, 'fetch', 'origin', branch]);
   if (!f.ok) return f;
   return finish(await git(['-C', repo, 'worktree', 'add', '--track', '-b', branch, dir, 'origin/' + branch]));
-  function finish(r) { return r.ok ? { ok: true, path: dir } : r; }
+  function finish(r) { if (r.ok) runSetup(repo, dir); return r.ok ? { ok: true, path: dir } : r; }
 });
 
 ipcMain.handle('wt:remove', async (_, repo, wtPath, extPids, force) => {
@@ -181,7 +226,8 @@ ipcMain.handle('wt:remove', async (_, repo, wtPath, extPids, force) => {
 // Add a repo to a task, the same way Claude does it from inside the task.
 ipcMain.handle('task:repo', (_, task, repo) => new Promise(res =>
   execFile(path.join(__dirname, 'bin/task-repo'), [repo], { cwd: task },
-    (e, out, err) => res(e ? { ok: false, err: err || e.message } : { ok: true, path: out.trim() }))));
+    (e, out, err) => res(e?.code === 3 ? { ok: true, path: out.trim(), warn: err.slice(-4000) } // the worktree was made, but its setup failed
+      : e ? { ok: false, err: err || e.message } : { ok: true, path: out.trim() }))));
 
 // Remove a task: stop its Claude sessions, remove its repos' worktrees, then the task's own worktree. Branches are kept.
 // Stops at the first worktree that git won't remove, so the task is never left without the worktrees it lists.
