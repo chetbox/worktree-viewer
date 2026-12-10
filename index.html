@@ -80,6 +80,7 @@ const pinned = new Set(JSON.parse(pref('pinnedRepos') || '[]'));
 // The home repo: every task starts there. A task is a worktree of the home repo; the worktrees of other repos
 // that it works on live in its repos/ folder. The home repo shows first. Remembered.
 let homeRepo = pref('homeRepo') || '';
+if (homeRepo) task.setHome(homeRepo); // for the task hooks. Not when empty, so a dev copy with no home repo leaves it alone.
 const sortedGroups = () => {
   const ix = r => { const i = repoOrder.indexOf(r); return i < 0 ? 1e9 : i; };
   return [...last.groups].sort((a, b) => (b.repo === homeRepo) - (a.repo === homeRepo) ||
@@ -191,7 +192,7 @@ list.onclick = e => {
   const pr = t.closest('.pr'); if (pr) return pr.dataset.wt ? open(pr.dataset.wt) : pr.dataset.issue ? nameBranch(pr) : checkoutPr(pr);
   const w = t.closest('.wt'); if (w) open(w.dataset.p);
 };
-const setHome = r => { homeRepo = r; pref('homeRepo', r); render(); };
+const setHome = r => { homeRepo = r; pref('homeRepo', r); task.setHome(r); render(); };
 const togglePin = r => { pinned.has(r) ? pinned.delete(r) : pinned.add(r); pref('pinnedRepos', JSON.stringify([...pinned])); render(); };
 // Right-click a repo heading for a menu of its settings
 list.oncontextmenu = e => {
