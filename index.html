@@ -99,6 +99,10 @@ function tasks() {
 async function refresh() {
   const d = await api.scan(); port = d.port; last = d;
   st.textContent = d.roots.map(tilde).join(', ');
+  // Close the views of worktrees deleted outside the app. Only once the folder is gone, in case a scan missed a repo.
+  const listed = new Set(d.groups.flatMap(g => g.worktrees.map(w => w.path)));
+  const gone = Object.keys(views).filter(p => !listed.has(p));
+  if (gone.length) for (const p of await api.missing(gone)) closeView(p);
   render();
 }
 const esc = s => String(s).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);

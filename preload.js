@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('appDir', ipcRenderer.sendSync('app-dir'));
 contextBridge.exposeInMainWorld('api', {
   scan: () => ipcRenderer.invoke('scan'),
+  missing: paths => ipcRenderer.invoke('missing', paths),
 });
 contextBridge.exposeInMainWorld('wt', {
   add: repo => ipcRenderer.invoke('wt:add', repo),
