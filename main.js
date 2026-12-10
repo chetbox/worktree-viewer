@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, nativeTheme, shell } = require('electron');
 const { execFile, execFileSync, spawn } = require('child_process');
 const fs = require('fs'), path = require('path'), os = require('os'), http = require('http');
 
@@ -50,6 +50,26 @@ async function claudeSessions() {
   return res;
 }
 
+// The name of the latest Claude session started in a folder: its /rename name, else the title Claude gave it.
+// Claude keeps each folder's sessions in ~/.claude/projects/<the path, with every other character as '-'>/<id>.jsonl.
+const titleCache = new Map(); // session file -> { mtimeMs, title }
+function sessionTitle(dir) {
+  const proj = path.join(os.homedir(), '.claude/projects', dir.replace(/[^a-zA-Z0-9]/g, '-'));
+  let files; try { files = fs.readdirSync(proj).filter(f => f.endsWith('.jsonl')); } catch { return undefined; }
+  const latest = files.map(f => { const p = path.join(proj, f); return { p, mtimeMs: fs.statSync(p).mtimeMs }; })
+    .sort((a, b) => b.mtimeMs - a.mtimeMs)[0];
+  if (!latest) return undefined;
+  const c = titleCache.get(latest.p);
+  if (c && c.mtimeMs === latest.mtimeMs) return c.title;
+  let custom, ai;
+  for (const l of fs.readFileSync(latest.p, 'utf8').split('\n')) {
+    if (!l.includes('-title"')) continue;
+    try { const o = JSON.parse(l); if (o.type === 'custom-title') custom = o.customTitle; else if (o.type === 'ai-title') ai = o.aiTitle; } catch {}
+  }
+  titleCache.set(latest.p, { mtimeMs: latest.mtimeMs, title: custom || ai });
+  return custom || ai;
+}
+
 ipcMain.on('app-dir', e => { e.returnValue = __dirname; });
 ipcMain.handle('scan', async () => {
   const repos = [...new Set(ROOTS.flatMap(r => findRepos(r)))];
@@ -60,7 +80,10 @@ ipcMain.handle('scan', async () => {
     wts.forEach(w => seen.add(w.path));
     if (!wts.length) continue;
     wts.forEach((w, i) => w.main = i === 0);
-    for (const w of wts) w.claude = ext.filter(s => s.cwd === w.path || s.cwd.startsWith(w.path + '/')).map(s => s.pid);
+    for (const w of wts) {
+      w.claude = ext.filter(s => s.cwd === w.path || s.cwd.startsWith(w.path + '/')).map(s => s.pid);
+      w.title = sessionTitle(w.path);
+    }
     const gh = ghFor(repo), wtFor = br => wts.find(w => w.branch === br)?.path;
     const prs = gh.prs.map(pr => ({ ...pr, wt: wtFor(pr.headRefName) }));
     groups.push({ repo, worktrees: wts, prs, issues: gh.issues }); // the page finds each issue's worktree
@@ -264,6 +287,15 @@ function watchForChanges(win) {
     }, 200);
   });
 }
+
+// Links clicked in VS Code (window.open from the webview) open in the default browser, not a new Electron window.
+app.on('web-contents-created', (_, wc) => {
+  if (wc.getType() !== 'webview') return;
+  wc.setWindowOpenHandler(({ url }) => {
+    if (/^(https?|mailto):/i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+});
 
 app.on('window-all-closed', () => app.quit());
 app.on('quit', () => server && server.kill());
