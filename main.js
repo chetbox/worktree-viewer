@@ -113,10 +113,10 @@ ipcMain.handle('scan', async () => {
 // ---- Open GitHub PRs and issues (cached; refreshed in the background, at most once a minute per repo) ----
 const ghCache = new Map();
 let me; // my GitHub login
-// Default branch name for an issue: its title in kebab case.
-const issueBranch = title => {
-  const s = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-  return (s.length > 50 ? s.slice(0, 51).replace(/-[^-]*$/, '') : s) || 'issue'; // cut at a word boundary
+// A branch name from some text (an issue's title, or a task's name): the text in kebab case.
+const kebabBranch = (text, fallback) => {
+  const s = text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return (s.length > 50 ? s.slice(0, 51).replace(/-[^-]*$/, '') : s) || fallback; // cut at a word boundary
 };
 function ghFor(repo) {
   let c = ghCache.get(repo);
@@ -132,7 +132,7 @@ function ghFor(repo) {
         me ??= (await run('gh', ['api', 'user', '--jq', '.login'])).trim();
         const iss = await run('gh', ['issue', 'list', '--state', 'open', '--limit', '300', '--json', 'number,title,assignees'], { cwd: repo });
         try {
-          c.issues = JSON.parse(iss).map(i => ({ number: i.number, title: i.title, branch: issueBranch(i.title), mine: i.assignees.some(a => a.login === me) }))
+          c.issues = JSON.parse(iss).map(i => ({ number: i.number, title: i.title, branch: kebabBranch(i.title, 'issue'), mine: i.assignees.some(a => a.login === me) }))
             .sort((a, b) => b.mine - a.mine);
         } catch {}
       }
@@ -179,11 +179,25 @@ const NOUN = ['otter','badger','falcon','panda','heron','walrus','fox','koala','
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const git = (args) => new Promise(r => execFile('git', args, (e, out, err) => r({ ok: !e, out, err: err || (e && e.message) })));
 
-// With a prompt (a task started from the home screen), the Claude Code tab that opens in the worktree sends it.
+// A branch name for a task's prompt. Haiku sums up the prompt in a few words. If that fails, use the prompt's first words.
+// Claude runs in the temp folder, so its session is not the latest one in the repo.
+async function taskBranch(prompt) {
+  const bin = fs.globSync(path.join(DATA, 'extensions/anthropic.claude-code-*/resources/native-binary/claude')).pop() || 'claude';
+  const ask = 'Reply with only a git branch name for this task: 2 to 5 lowercase words in kebab case, such as fix-login-redirect. No other text.\n\nTask:\n' + prompt;
+  const out = await run(bin, ['-p', '--model', 'haiku', ask], { cwd: os.tmpdir(), env: childEnv(), timeout: 20000 });
+  return kebabBranch(out.trim().split('\n').pop(), '') || kebabBranch(prompt, 'task');
+}
+
+// With a prompt (a task started from the home screen), the branch is named after the prompt, and the Claude Code tab
+// that opens in the worktree sends the prompt. Without one, the branch gets a random name.
 ipcMain.handle('wt:add', async (_, repo, prompt) => {
+  const base = path.join(path.dirname(repo), path.basename(repo) + '-worktrees');
+  const taken = async (name, dir) => fs.existsSync(dir) || (await git(['-C', repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/' + name])).ok;
   let name, dir;
-  do { name = `${pick(ADJ)}-${pick(NOUN)}`; dir = path.join(path.dirname(repo), path.basename(repo) + '-worktrees', name); }
-  while (fs.existsSync(dir));
+  if (prompt) {
+    const stem = await taskBranch(prompt);
+    for (let i = 1; await taken(name = i > 1 ? `${stem}-${i}` : stem, dir = path.join(base, name)); i++);
+  } else do { name = `${pick(ADJ)}-${pick(NOUN)}`; dir = path.join(base, name); } while (await taken(name, dir));
   const r = await git(['-C', repo, 'worktree', 'add', '-b', name, dir]);
   if (!r.ok) return r;
   if (prompt) leavePrompt(dir, prompt);
