@@ -21,7 +21,8 @@ h3.rc{color:oklch(.78 .12 var(--h));cursor:grab}
 .pr .n{color:#3fb950;margin-right:6px}.pr.draft .n{color:#888}.pr .a{color:#888;font-size:10px;margin-left:4px}
 .pr.wt-on::before{content:'';position:absolute;left:3px;top:5px;bottom:5px;width:3px;border-radius:2px;background:#3fb950}
 .sub{font-size:10px;color:#666;margin:6px 4px 2px 12px;text-transform:uppercase;cursor:pointer;user-select:none}.sub:hover{color:#aaa}
-.sub::before{content:'▾ ';display:inline-block;width:10px}.sub.shut::before{content:'▸ '}
+h3.fold{cursor:pointer;user-select:none}h3.fold:hover{color:#bbb}
+.sub::before,.fold::before{content:'▾ ';display:inline-block;width:10px}.sub.shut::before,.fold.shut::before{content:'▸ '}
 .pr.iss .n{color:#a371f7}.me{background:#a371f7;color:#fff;border-radius:8px;padding:0 5px;font-size:10px;margin-right:6px}
 .nm{display:block;width:100%;box-sizing:border-box;margin:3px 0 1px;padding:3px 6px;background:#2a2a2a;color:#ddd;border:1px solid #0e639c;border-radius:4px;outline:none;font:12px ui-monospace,monospace}
 .acts{position:absolute;right:6px;top:4px;display:none;gap:3px}.wt:hover .acts{display:flex}.acts button{padding:1px 5px;font-size:11px}
@@ -75,6 +76,8 @@ setCollapsed(!!pref('sideCollapsed'));
 const views = {}; let selected = null, port, last = null;
 // Expanded sub-sections ("Pull requests", "Issues", "Worktrees"), as "<repo>\n<kind>" keys. All start collapsed. Remembered.
 const opened = new Set(JSON.parse(pref('openSubs') || '[]'));
+// The "Open" section starts expanded. Remembered.
+let openSectionCollapsed = !!pref('openSectionCollapsed');
 // Branch names given to issues, as "<repo>#<number>" keys, so the app can find an issue's worktree. Remembered.
 const issueBr = JSON.parse(pref('issueBranches') || '{}');
 let order = [], dragging = null, naming = false; // order: open worktree paths, in the order the user dragged them into
@@ -153,7 +156,11 @@ function render() {
   let h = '';
   const active = last.groups.flatMap(g => g.worktrees.filter(w => views[w.path] && m(g.repo, w.branch, w.path, label(w))).map(w => [g, w]));
   active.sort((a, b) => order.indexOf(a[1].path) - order.indexOf(b[1].path));
-  if (active.length) h += `<h3>Open</h3>` + active.map(([g, w]) => wtRow(g, w, true)).join('');
+  if (active.length) {
+    const closed = !terms.length && openSectionCollapsed; // While you filter, all matching rows show.
+    h += `<h3 class="fold ${closed?'shut':''}" data-foldopen="1">Open (${active.length})</h3>`;
+    if (!closed) h += active.map(([g, w]) => wtRow(g, w, true)).join('');
+  }
   const ts = tasks(), inTask = new Set(ts.flatMap(t => t.kids.map(([, x]) => x.path)));
   for (const g of sortedGroups()) {
     const isHome = g.repo === homeRepo;
@@ -197,6 +204,7 @@ list.onclick = e => {
   if (t.dataset.rmtask) { e.stopPropagation(); return removeTask(t.dataset.rmtask); }
   if (t.dataset.rm) { e.stopPropagation(); return removeWorktree(t.dataset.repo, t.dataset.rm, t.dataset.ext); }
   if (t.dataset.close) { e.stopPropagation(); return closeView(t.dataset.close); }
+  if (t.dataset.foldopen) { openSectionCollapsed = !openSectionCollapsed; pref('openSectionCollapsed', openSectionCollapsed ? '1' : ''); return render(); }
   const s = t.closest('.sub');
   if (s) { const k = s.dataset.sub; opened.has(k) ? opened.delete(k) : opened.add(k); pref('openSubs', JSON.stringify([...opened])); return render(); }
   const pr = t.closest('.pr'); if (pr) return pr.dataset.wt ? open(pr.dataset.wt) : pr.dataset.issue ? nameBranch(pr) : checkoutPr(pr);
